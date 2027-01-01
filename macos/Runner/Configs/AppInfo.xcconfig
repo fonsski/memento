@@ -1,0 +1,3 @@
+PRODUCT_NAME = Memento
+PRODUCT_BUNDLE_IDENTIFIER = com.memento.memento
+PRODUCT_COPYRIGHT = Memento

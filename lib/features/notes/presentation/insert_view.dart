@@ -1,3 +1,4 @@
+import 'choose_clock.dart';
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -48,6 +49,85 @@ class _InsertDialogState extends State<_InsertDialog> {
         },
   );
   String? error;
+  late bool notify = widget.existing?.notify ?? false;
+
+  Widget _countdown() {
+    final d = DateTime.parse(data.text);
+    final timed = data.text.contains('T');
+    void update(DateTime date, bool withTime) {
+      setState(() {
+        error = null;
+        data.text = withTime ? minuteKey(date) : dayKey(date);
+        if (!withTime) notify = false;
+      });
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            OutlinedButton.icon(
+              icon: const Icon(Icons.calendar_today_outlined),
+              label: Text(dayKey(d)),
+              onPressed: () async {
+                final day = await showDatePicker(
+                  context: context,
+                  initialDate: d,
+                  firstDate: DateTime(1),
+                  lastDate: DateTime(9999, 12, 31),
+                );
+                if (day != null && mounted) {
+                  update(
+                    DateTime(day.year, day.month, day.day, d.hour, d.minute),
+                    timed,
+                  );
+                }
+              },
+            ),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.schedule),
+              label: Text(timed ? clockLabel(d) : 'Добавить время'),
+              onPressed: () async {
+                final time = await chooseClock(
+                  context,
+                  timed ? d : null,
+                  title: 'Время окончания',
+                );
+                if (time != null && mounted) {
+                  update(
+                    DateTime(d.year, d.month, d.day, time.hour, time.minute),
+                    true,
+                  );
+                }
+              },
+            ),
+            if (timed)
+              Tool(Icons.close, 'Убрать время', () => update(d, false)),
+          ],
+        ),
+        if (error != null)
+          Text(
+            error!,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        if (timed && Platform.isMacOS)
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Напомнить в конце'),
+            value: notify,
+            onChanged: (value) => setState(() {
+              notify = value;
+              error = null;
+            }),
+          ),
+      ],
+    );
+  }
+
   @override
   void dispose() {
     title.dispose();
@@ -68,6 +148,10 @@ class _InsertDialogState extends State<_InsertDialog> {
       }
       value = uri.toString();
     }
+    if (notify && !DateTime.parse(value).isAfter(DateTime.now())) {
+      setState(() => error = 'Для напоминания выберите время в будущем.');
+      return;
+    }
     if (value.isEmpty) {
       setState(() => error = 'Заполните содержимое блока.');
       return;
@@ -78,6 +162,7 @@ class _InsertDialogState extends State<_InsertDialog> {
         kind,
         value,
         title: title.text.trim(),
+        notify: notify,
         height: widget.existing?.height ?? 280,
       ),
     );
@@ -118,21 +203,7 @@ class _InsertDialogState extends State<_InsertDialog> {
                   Text('${data.text}%'),
                 ],
               ),
-              InsertKind.countdown => OutlinedButton.icon(
-                icon: const Icon(Icons.calendar_today_outlined),
-                label: Text(data.text),
-                onPressed: () async {
-                  final d = await showDatePicker(
-                    context: context,
-                    initialDate: DateTime.parse(data.text),
-                    firstDate: DateTime(1),
-                    lastDate: DateTime(9999, 12, 31),
-                  );
-                  if (d != null && mounted) {
-                    setState(() => data.text = dayKey(d));
-                  }
-                },
-              ),
+              InsertKind.countdown => _countdown(),
               InsertKind.widget =>
                 widget.ids.isEmpty
                     ? const Text(
@@ -217,7 +288,9 @@ class _InsertViewState extends State<InsertView> {
     if (widget.item.kind != InsertKind.countdown) return;
     final now = DateTime.now();
     _timer = Timer(
-      DateTime(now.year, now.month, now.day + 1).difference(now),
+      widget.item.timed
+          ? Duration(milliseconds: 60000 - now.millisecondsSinceEpoch % 60000)
+          : DateTime(now.year, now.month, now.day + 1).difference(now),
       () {
         if (mounted) {
           setState(() {});
@@ -288,16 +361,8 @@ class _InsertViewState extends State<InsertView> {
             WidgetSpec(title, '', progress: int.parse(item.value) / 100),
           );
         case InsertKind.countdown:
-          final n = remainingDays(DateTime.parse(item.value), DateTime.now());
           return WidgetCard(
-            WidgetSpec(
-              title,
-              '${n == 0
-                  ? 'Сегодня'
-                  : n > 0
-                  ? 'Осталось дней · $n'
-                  : 'Прошло дней · ${-n}'}   ·   ${item.value}',
-            ),
+            WidgetSpec(title, countdownLabel(item, DateTime.now())),
           );
         case InsertKind.widget:
           return LuaCard(item.value);

@@ -28,7 +28,14 @@ class RunnerTests: XCTestCase {
     let center = UNUserNotificationCenter.current()
     let allowed = try await center.requestAuthorization(options: [.alert, .sound])
     guard allowed else { return XCTFail("Memento notifications denied by macOS") }
+    let window = try XCTUnwrap(NSApp.windows.first { $0.contentViewController is FlutterViewController })
+    window.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
+    for _ in 0..<20 where !NSApp.isActive {
+      try await Task.sleep(nanoseconds: 100_000_000)
+    }
+    XCTAssertTrue(NSApp.isActive, "Foreground delivery requires an active window")
+    XCTAssertTrue(center.delegate is TaskNotifications)
     let id = "test-" + UUID().uuidString
     defer {
       center.removePendingNotificationRequests(withIdentifiers: [id])
@@ -43,6 +50,7 @@ class RunnerTests: XCTestCase {
     let pending = await center.pendingNotificationRequests()
     XCTAssertTrue(pending.contains { $0.identifier == id })
     await fulfillment(of: [presented], timeout: 15)
+    XCTAssertTrue(NSApp.isActive, "Application lost focus during delivery")
   }
 
   func testReminderAcrossLaunches() async throws {

@@ -1,3 +1,4 @@
+import '../domain/insert.dart';
 import 'package:flutter/services.dart';
 import '../domain/planner.dart';
 import '../domain/note_repository.dart';
@@ -13,20 +14,22 @@ class MacReminders {
   Future<void> refresh(NoteRepository repo, {String? path, String? content}) {
     final operation = _pending.then((_) async {
       if (path == null) {
-        final all = await Planner(repo).load();
+        final all = await Planner(repo).load(includeCountdownReminders: true);
         _byNote.clear();
         for (final t in all) {
           if (t.plan.hasReminder) (_byNote[t.path] ??= []).add(t);
         }
       } else {
-        if (!(content!.contains('@remind(') || content.contains('@sub(')) &&
+        if (!(content!.contains('@remind(') ||
+                content.contains('@sub(') ||
+                content.contains(Insert.marker)) &&
             !_byNote.containsKey(path)) {
           return;
         }
-        final updated = tasksIn(
-          path,
-          content,
-        ).where((t) => t.plan.hasReminder).toList();
+        final updated = tasksIn(path, content)
+            .followedBy(countdownReminders(path, content))
+            .where((t) => t.plan.hasReminder)
+            .toList();
         if (updated.isEmpty) {
           _byNote.remove(path);
         } else {

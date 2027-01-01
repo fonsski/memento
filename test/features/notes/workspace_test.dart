@@ -1,3 +1,5 @@
+import 'package:memento/features/notes/data/mac_reminders.dart';
+import 'package:memento/features/notes/domain/insert.dart';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -87,6 +89,40 @@ void main() {
   final frame = GlobalKey();
   late _Notes repository;
   setUp(() => repository = _Notes());
+
+  test(
+    'countdown notifications survive reindexing and are withdrawn on removal',
+    () async {
+      final reminders = MacReminders();
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final batches = <List>[];
+      messenger.setMockMethodCallHandler(reminders.channel, (call) async {
+        expect(call.method, 'replace');
+        batches.add(call.arguments as List);
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(reminders.channel, null),
+      );
+      final date = minuteKey(DateTime.now().add(const Duration(days: 2)));
+      final item = Insert(
+        InsertKind.countdown,
+        date,
+        title: 'Пора',
+        notify: true,
+      );
+      final raw = '```${Insert.marker}\n${item.encode()}\n```';
+      repository.data['Время'] = raw;
+      await reminders.refresh(repository);
+      expect(batches.single.single['title'], 'Пора');
+      await reminders.refresh(repository, path: 'Время', content: raw);
+      expect(batches.last, batches.first);
+      await reminders.refresh(repository, path: 'Время', content: '');
+      expect(batches.last, isEmpty);
+      expect(batches.length, 3);
+    },
+  );
 
   Future<void> mount(WidgetTester tester, {bool dark = false}) async {
     tester.view.devicePixelRatio = 1;
@@ -586,6 +622,9 @@ void main() {
     await press(find.text('Заказать столик'));
     await press(find.text('Срок'));
     await press(find.text('Сегодня').last);
+    await press(find.byTooltip('Напомнить в день срока'));
+    expect(find.text('Время напоминания'), findsOneWidget);
+    await press(find.text('Отмена').last);
     await press(find.text('Напоминание'));
     await press(find.byTooltip('Следующий месяц'));
     await press(find.text('15').last);
@@ -1008,6 +1047,37 @@ void main() {
     await tester.tap(finder);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('countdown can set or clear a time and opt into reminders', (
+    tester,
+  ) async {
+    repository.data['Вставки'] = '';
+    await mount(tester);
+    await press(tester, find.text('Вставки'));
+    await tester.enterText(find.byType(TextField).last, '/countdown');
+    await tester.pumpAndSettle();
+    await press(tester, find.text('Обратный отсчёт'));
+    await press(tester, find.text('Добавить время'));
+    await press(tester, find.text('Готово'));
+    await press(tester, find.text('Напомнить в конце'));
+    await press(tester, find.byTooltip('Убрать время'));
+    expect(find.text('Напомнить в конце'), findsNothing);
+    await press(tester, find.text('Добавить время'));
+    await press(tester, find.text('Готово'));
+    await press(tester, find.text('Напомнить в конце'));
+    await capture(tester, 'countdown-time');
+    await press(tester, find.text('Вставить'));
+    expect(find.textContaining('09:00'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+    expect(
+      countdownReminders(
+        'Вставки',
+        repository.data['Вставки']!,
+      ).single.plan.reminder?.hour,
+      9,
+    );
+    await tester.pumpWidget(const SizedBox());
+  }, skip: !Platform.isMacOS);
 
   testWidgets(
     'journal preview and day template create one real task and a reusable note',

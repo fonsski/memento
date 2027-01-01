@@ -1,3 +1,4 @@
+import 'choose_clock.dart';
 import 'package:flutter/material.dart';
 import '../../../core/widgets/workbench.dart';
 import '../domain/planner.dart';
@@ -131,30 +132,8 @@ Future<Plan?> editTask(
           });
         }
 
-        Future<void> chooseReminder() async {
-          final initial = reminder ?? start ?? due ?? todayDate();
-          final day = await showDialog<DateTime>(
-            context: context,
-            builder: (_) => _Calendar(initial),
-          );
-          if (day == null || !context.mounted) return;
-          final time = await showTimePicker(
-            context: context,
-            initialTime: reminder == null
-                ? const TimeOfDay(hour: 9, minute: 0)
-                : TimeOfDay.fromDateTime(reminder!),
-            builder: (context, child) => MediaQuery(
-              data: MediaQuery.of(
-                context,
-              ).copyWith(alwaysUse24HourFormat: true),
-              child: child!,
-            ),
-            helpText: 'Время напоминания',
-            cancelText: 'Отмена',
-            confirmText: 'Готово',
-            hourLabelText: 'Часы',
-            minuteLabelText: 'Минуты',
-          );
+        Future<void> setTime(DateTime day) async {
+          final time = await chooseClock(context, reminder);
           if (time == null || !context.mounted) return;
           change(
             () => reminder = DateTime(
@@ -165,6 +144,16 @@ Future<Plan?> editTask(
               time.minute,
             ),
           );
+        }
+
+        Future<void> chooseReminder() async {
+          final initial = reminder ?? start ?? due ?? todayDate();
+          final day = await showDialog<DateTime>(
+            context: context,
+            builder: (_) => _Calendar(initial),
+          );
+          if (day == null || !context.mounted) return;
+          await setTime(day);
         }
 
         Widget field(
@@ -369,6 +358,14 @@ Future<Plan?> editTask(
                       e.$2 == null ? 'Выбрать дату' : dateLabel(e.$2!),
                       style: Theme.of(context).textTheme.labelMedium,
                     ),
+                    if (e.$2 case final day?)
+                      Tool(
+                        Icons.alarm_add_outlined,
+                        e.$1
+                            ? 'Напомнить в день срока'
+                            : 'Напомнить в день начала',
+                        () => setTime(day),
+                      ),
                     if (e.$2 != null)
                       Tool(
                         Icons.close,

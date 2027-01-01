@@ -56,10 +56,19 @@ int remainingDays(DateTime deadline, DateTime now) => DateTime.utc(
 ).difference(DateTime.utc(now.year, now.month, now.day)).inDays;
 
 class Insert {
-  const Insert(this.kind, this.value, {this.title = '', this.height = 280});
+  const Insert(
+    this.kind,
+    this.value, {
+    this.title = '',
+    this.height = 280,
+    this.notify = false,
+  });
   final InsertKind kind;
   final String value, title;
   final double height;
+  final bool notify;
+  bool get timed => kind == InsertKind.countdown && value.contains('T');
+
   static const marker = 'memento-widget-v1';
   static bool matches(Block b) =>
       b.type == BlockType.codeBlock && b.codeInfo == marker;
@@ -68,9 +77,15 @@ class Insert {
     'value': value,
     'title': title,
     'height': height,
+    if (notify) 'notify': true,
   });
-  Insert resize(double h) =>
-      Insert(kind, value, title: title, height: h.clamp(120, 900).toDouble());
+  Insert resize(double h) => Insert(
+    kind,
+    value,
+    title: title,
+    notify: notify,
+    height: h.clamp(120, 900).toDouble(),
+  );
   static Insert? read(String source) {
     try {
       final map = jsonDecode(source);
@@ -95,15 +110,44 @@ class Insert {
       }
       if (kind == InsertKind.countdown) {
         final d = DateTime.tryParse(value);
-        if (d == null || dayKey(d) != value) return null;
+        if (d == null || (dayKey(d) != value && minuteKey(d) != value)) {
+          return null;
+        }
       }
       return Insert(
         kind,
         value,
         title: map['title'] as String,
+        notify:
+            map['notify'] == true &&
+            kind == InsertKind.countdown &&
+            value.contains('T'),
       ).resize((map['height'] as num).toDouble());
     } on FormatException {
       return null;
     }
   }
+}
+
+String countdownLabel(Insert item, DateTime now) {
+  final target = DateTime.parse(item.value);
+  if (!item.timed) {
+    final days = remainingDays(target, now);
+    final text = days == 0
+        ? 'Сегодня'
+        : days > 0
+        ? 'Осталось дней · $days'
+        : 'Прошло дней · ${-days}';
+    return '$text   ·   ${item.value}';
+  }
+  final minutes = (target.difference(now).inMilliseconds / 60000).ceil();
+  final text = minutes <= 0
+      ? 'Завершено'
+      : [
+          'Осталось',
+          if (minutes >= 1440) '${minutes ~/ 1440} д',
+          if (minutes >= 60) '${minutes ~/ 60 % 24} ч',
+          '${minutes % 60} мин',
+        ].join(' ');
+  return '$text   ·   ${dayKey(target)} ${clockLabel(target)}${item.notify && minutes > 0 ? "   ·   Напомнить" : ""}';
 }

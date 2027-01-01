@@ -1,4 +1,6 @@
 import 'document_layout.dart';
+import 'block_parser.dart';
+import 'insert.dart';
 import 'note_repository.dart';
 import 'note_search.dart';
 import 'plan.dart';
@@ -83,6 +85,25 @@ Iterable<NoteTask> tasksIn(String path, String content) sync* {
   }
 }
 
+Iterable<NoteTask> countdownReminders(String path, String content) sync* {
+  if (NotePeriod.isTemplate(path) || !content.contains(Insert.marker)) return;
+  for (final (index, block) in parseBlocks(
+    DocumentLayout.searchable(content),
+  ).indexed) {
+    if (!Insert.matches(block)) continue;
+    final item = Insert.read(block.text);
+    if (item == null || !item.notify) continue;
+    final title = item.title.isEmpty ? item.kind.label : item.title;
+    yield NoteTask(
+      path,
+      -1 - index,
+      '',
+      Plan(title, reminder: DateTime.parse(item.value)),
+      false,
+    );
+  }
+}
+
 class Planner {
   const Planner(this.repository, {this.written});
   final void Function(String)? written;
@@ -94,12 +115,18 @@ class Planner {
   final NoteRepository repository;
   static const inbox = 'Задачи';
 
-  Future<List<NoteTask>> load({TaskCatalog? catalog}) async {
+  Future<List<NoteTask>> load({
+    TaskCatalog? catalog,
+    bool includeCountdownReminders = false,
+  }) async {
     final tasks = <NoteTask>[];
     for (final note in flattenNotes(await repository.loadTree())) {
       if (NotePeriod.isTemplate(note.id)) continue;
       catalog?.notePaths.add(note.id);
       final raw = await repository.readNote(note.id);
+      if (includeCountdownReminders) {
+        tasks.addAll(countdownReminders(note.id, raw));
+      }
       if (catalog != null && note.id == inbox) {
         for (final (_, line) in _lines(raw)) {
           if (line.startsWith('- @area(') || line.startsWith('- @project(')) {

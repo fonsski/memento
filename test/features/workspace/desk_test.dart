@@ -1,3 +1,5 @@
+import 'package:memento/features/notes/domain/planner.dart';
+import 'package:memento/features/notes/data/mac_reminders.dart';
 import 'dart:io';
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +11,49 @@ import 'package:memento/features/notes/domain/block_parser.dart';
 import 'package:memento/features/notes/domain/block_serializer.dart';
 
 void main() {
+  test(
+    'countdown preserves local minutes, schedules only on opt in and never adds tasks',
+    () {
+      const item = Insert(
+        InsertKind.countdown,
+        '2031-04-04T15:15',
+        title: 'Встреча',
+        notify: true,
+      );
+      final now = DateTime(2031, 4, 4, 14, 10, 31);
+      expect(countdownLabel(item, now), contains('1 ч 5 мин'));
+      expect(
+        countdownLabel(item, DateTime(2031, 4, 4, 15, 15)),
+        contains('Завершено'),
+      );
+      expect(Insert.read(item.resize(200).encode())?.notify, isTrue);
+      for (final bad in [
+        '2031-02-29T11:00',
+        '2031-04-04T24:00',
+        '2031-04-04T10:60',
+        '2031-04-04T10:00Z',
+      ]) {
+        expect(Insert.read(Insert(InsertKind.countdown, bad).encode()), isNull);
+      }
+      final md = '```${Insert.marker}\n${item.encode()}\n```';
+      expect(tasksIn('A', md), isEmpty);
+      final requests = MacReminders.scheduled(countdownReminders('A', md), now);
+      expect(
+        requests.single['time'],
+        DateTime(2031, 4, 4, 15, 15).millisecondsSinceEpoch,
+      );
+      expect(requests.single['title'], 'Встреча');
+      expect(
+        countdownReminders('A', md.replaceFirst('true', 'false')),
+        isEmpty,
+      );
+      expect(
+        MacReminders.scheduled(countdownReminders('A', md), DateTime(2032)),
+        isEmpty,
+      );
+    },
+  );
+
   test(
     'moving and renaming tabs preserves active neighbours and keeps one copy',
     () {

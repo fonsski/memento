@@ -100,12 +100,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _openSource(NoteTask task) async {
+  Future<void> _openSource(String path, {NoteTask? task}) async {
     if (_busy) return;
     FocusScope.of(context).unfocus();
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => TaskSource(
+          path: path,
           task: task,
           repository: widget.repository,
           autosave: _autosave,
@@ -279,10 +280,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
     if (title == null || !mounted) return;
     await _runMutation(() async {
-      final path = await widget.repository.createNote(parentPath, title);
+      final path = await widget.repository.createNote(
+        parentPath,
+        title,
+        initialContent: template == null ? '' : templates[template].$3,
+      );
       if (template == null) return;
-      final text = templates[template].$3;
-      if (text.isNotEmpty) await widget.repository.writeNote(path, text);
       if (mounted) _openNote(NoteTreeNode(id: path, title: title));
     });
   }

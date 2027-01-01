@@ -31,6 +31,7 @@ const _project = '''## Концепция
 | Архитектура города | В работе | Лев | 18 мая |''';
 
 class _Notes extends Fake implements NoteRepository {
+  final folders = <String>{};
   bool failWrite = false;
   final data = {
     'Город между рек': _project,
@@ -40,22 +41,44 @@ class _Notes extends Fake implements NoteRepository {
   };
   @override
   Future<List<NoteTreeNode>> loadTree() async => [
-    for (final name in ['Исследования', 'Публикации'])
-      NoteTreeNode(id: name, title: name, type: NoteTreeNodeType.folder),
-    for (final name in data.keys) NoteTreeNode(id: name, title: name),
+    for (final name in ['Исследования', 'Публикации', ...folders])
+      NoteTreeNode(
+        id: name,
+        title: name,
+        type: NoteTreeNodeType.folder,
+        children: [
+          for (final path in data.keys.where((key) => key.startsWith('$name/')))
+            NoteTreeNode(id: path, title: path.split('/').last),
+        ],
+      ),
+    for (final name in data.keys)
+      if (!folders.contains(name.split('/').first))
+        NoteTreeNode(id: name, title: name),
   ];
   @override
   Future<String> readNote(String path) async => data[path]!;
   @override
   Future<void> writeNote(String path, String content) async {
-    if (failWrite) throw StateError('disk full');
+    if (failWrite) throw const FileSystemException('disk full');
     data[path] = content;
   }
 
   @override
-  Future<String> createNote(String parentPath, String title) async {
-    data[title] = '';
+  Future<String> createFolder(String parentPath, String title) async {
+    folders.add(title);
     return title;
+  }
+
+  @override
+  Future<String> createNote(
+    String parentPath,
+    String title, {
+    String initialContent = '',
+  }) async {
+    final path = parentPath.isEmpty ? title : '$parentPath/$title';
+    if (data.containsKey(path)) throw NoteAlreadyExists(path);
+    await writeNote(path, initialContent);
+    return path;
   }
 }
 
@@ -976,6 +999,114 @@ void main() {
         tester.widget<TextField>(find.byType(TextField)).controller!.text,
         'Черновик',
       );
+    },
+  );
+
+  Future<void> press(WidgetTester tester, Finder finder) async {
+    await tester.ensureVisible(finder);
+    await tester.pumpAndSettle();
+    await tester.tap(finder);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+    'journal preview and day template create one real task and a reusable note',
+    (tester) async {
+      await mount(tester);
+      await press(tester, find.text('Планировщик'));
+      await press(tester, find.text('Календарь'));
+      await press(tester, find.byTooltip('Следующий месяц'));
+      final now = DateTime.now();
+      final date = DateTime(now.year, now.month + 1, 14);
+      final iso = dayKey(date);
+      final path = 'Дневник/$iso';
+      await press(tester, find.byKey(ValueKey(date)));
+      expect(repository.folders, isEmpty);
+      await press(tester, find.text('Шаблоны календаря'));
+      await press(tester, find.text('Шаблон дня'));
+      final field = find.byKey(const ValueKey('template-source'));
+      const source =
+          '## {{weekday}}, {{date:DD.MM.YYYY}}\n\n### Главное\n- [ ] Составить план @start({{date}})\n\n### Дневник\nМаршрут на ';
+      await tester.enterText(field, source);
+      await tester.pumpAndSettle();
+      await press(tester, find.text('{{title}}'));
+      expect(find.textContaining('Маршрут на $iso'), findsOneWidget);
+      await capture(tester, 'journal-template');
+      await press(tester, find.text('Сохранить шаблон'));
+      expect(repository.data['Шаблоны Memento/День'], '$source{{title}}');
+      expect(repository.data.containsKey(path), isFalse);
+      expect(find.text('Составить план'), findsNothing);
+      await press(tester, find.text('Создать заметку дня'));
+      expect(repository.data[path], contains('Маршрут на $iso'));
+      expect(find.text(path), findsOneWidget);
+      await capture(tester, 'journal-page');
+      await press(tester, find.byTooltip('Вернуться к задачам'));
+      expect(find.byKey(ValueKey('journal-$iso')), findsOneWidget);
+      expect(find.text('Составить план'), findsOneWidget);
+      await capture(tester, 'journal');
+      repository.data[path] = 'Правки из другой программы';
+      await press(tester, find.text('Открыть заметку дня'));
+      expect(repository.data[path], 'Правки из другой программы');
+      await press(tester, find.byTooltip('Вернуться к задачам'));
+      expect(
+        repository.data.keys.where((k) => k.startsWith('Дневник/')),
+        hasLength(1),
+      );
+      expect(find.text('Составить план'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'journal week and month actions keep the selected day and recover from write errors',
+    (tester) async {
+      await mount(tester, dark: true);
+      await press(tester, find.text('Планировщик'));
+      await press(tester, find.text('Календарь'));
+      final now = DateTime.now();
+      final selected = DateTime(now.year, now.month, 12);
+      await press(tester, find.byKey(ValueKey(selected)));
+      await press(tester, find.text('Шаблоны календаря'));
+      await press(tester, find.text('Шаблон недели'));
+      await capture(tester, 'journal-dark');
+      tester.view.physicalSize = const Size(360, 740);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final field = find.byKey(const ValueKey('template-source'));
+      await tester.enterText(field, '# Итоги {{start}}');
+      repository.failWrite = true;
+      await press(tester, find.text('Сохранить шаблон'));
+      expect(
+        find.textContaining('Не удалось сохранить шаблон'),
+        findsOneWidget,
+      );
+      expect(
+        tester.widget<TextField>(field).controller?.text,
+        '# Итоги {{start}}',
+      );
+      repository.failWrite = false;
+      await press(tester, find.text('Сохранить шаблон'));
+      expect(find.byType(Dialog), findsNothing);
+      await press(tester, find.text('Неделя'));
+      final monday = dayKey(
+        DateTime(now.year, now.month, 13 - selected.weekday),
+      );
+      expect(repository.data['Недели/$monday'], '# Итоги $monday');
+      await press(tester, find.byTooltip('Вернуться к задачам'));
+      await press(tester, find.text('Месяц'));
+      expect(
+        repository.data['Месяцы/${dayKey(selected).substring(0, 7)}'],
+        contains('Фокус месяца'),
+      );
+      await press(tester, find.byTooltip('Вернуться к задачам'));
+      expect(find.byTooltip('Открыть заметку недели'), findsOneWidget);
+      expect(find.byTooltip('Открыть заметку месяца'), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+      await tester.drag(
+        find.byType(CustomScrollView).last,
+        const Offset(0, 75),
+      );
+      await tester.pumpAndSettle();
+      await capture(tester, 'journal-compact');
     },
   );
 }

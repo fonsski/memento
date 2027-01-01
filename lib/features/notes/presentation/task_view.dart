@@ -8,6 +8,8 @@ import '../domain/planner.dart';
 import '../domain/task_schedule.dart';
 import '../domain/quick_entry.dart';
 import 'task_calendar.dart';
+import 'periodic_actions.dart';
+import '../domain/periodic_notes.dart';
 import 'task_sections.dart';
 import 'task_editor.dart';
 import 'task_groups.dart';
@@ -40,7 +42,7 @@ class TaskView extends StatefulWidget {
     this.refreshReminders,
   });
   final Planner planner;
-  final Future<void> Function(NoteTask) open;
+  final Future<void> Function(String path, {NoteTask? task}) open;
   final Future<bool> Function(Future<void> Function()) save;
   final FocusNode input;
   final VoidCallback? refreshReminders;
@@ -55,8 +57,25 @@ class _TaskViewState extends State<TaskView> {
   bool _searching = false;
 
   Future<void> _source(NoteTask task) async {
-    await widget.open(task);
+    await widget.open(task.path, task: task);
     if (mounted) _refresh();
+  }
+
+  Future<void> _openPeriod(NotePeriod period, DateTime day) async {
+    if (_pending) return;
+    _pending = true;
+    try {
+      String? path;
+      final ok = await widget.save(() async {
+        path = await PeriodicNotes(widget.planner.repository).open(period, day);
+      });
+      final target = path;
+      if (!mounted || !ok || target == null) return;
+      await widget.open(target);
+      if (mounted) _refresh();
+    } finally {
+      _pending = false;
+    }
   }
 
   void _search(bool enabled) {
@@ -557,6 +576,14 @@ class _TaskViewState extends State<TaskView> {
                       if (calendar != null)
                         TaskCalendar(
                           day: calendar,
+                          notePaths: _catalog.notePaths,
+                          actions: PeriodicActions(
+                            day: calendar,
+                            paths: _catalog.notePaths,
+                            notes: PeriodicNotes(widget.planner.repository),
+                            open: (period) => _openPeriod(period, calendar),
+                            save: widget.save,
+                          ),
                           days: days,
                           select: (d) => setState(() => _calendarDay = d),
                         ),

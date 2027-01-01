@@ -2,6 +2,7 @@ import 'document_layout.dart';
 import 'note_repository.dart';
 import 'note_search.dart';
 import 'plan.dart';
+import 'periodic_notes.dart';
 export 'plan.dart';
 
 enum TaskList { inbox, today, upcoming, someday, done }
@@ -73,6 +74,7 @@ Iterable<(int, String)> _lines(String content) sync* {
 }
 
 Iterable<NoteTask> tasksIn(String path, String content) sync* {
+  if (NotePeriod.isTemplate(path)) return;
   for (final (i, line) in _lines(content)) {
     final m = _check.firstMatch(line.trimRight());
     if (m != null && m[4]!.trim().isNotEmpty) {
@@ -89,6 +91,8 @@ class Planner {
   Future<List<NoteTask>> load({TaskCatalog? catalog}) async {
     final tasks = <NoteTask>[];
     for (final note in flattenNotes(await repository.loadTree())) {
+      if (NotePeriod.isTemplate(note.id)) continue;
+      catalog?.notePaths.add(note.id);
       final raw = await repository.readNote(note.id);
       if (catalog != null && note.id == inbox) {
         for (final (_, line) in _lines(raw)) {

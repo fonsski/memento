@@ -106,9 +106,28 @@ class FileSystemNoteRepository implements NoteRepository {
   }
 
   @override
-  Future<String> createNote(String parentPath, String title) async {
+  Future<String> createNote(
+    String parentPath,
+    String title, {
+    String initialContent = '',
+  }) async {
     final String path = _childPath(parentPath, title);
-    await File(_absoluteNotePath(path)).create(exclusive: true);
+    final file = File(_absoluteNotePath(path));
+    try {
+      await file.create(exclusive: true);
+    } on PathExistsException {
+      throw NoteAlreadyExists(path);
+    }
+    if (initialContent.isNotEmpty) {
+      try {
+        await file.writeAsString(initialContent);
+      } on FileSystemException {
+        if (await file.exists() && await file.length() == 0) {
+          await file.delete();
+        }
+        rethrow;
+      }
+    }
     return path;
   }
 

@@ -2,6 +2,13 @@ import 'dart:typed_data';
 
 import 'note_tree_node.dart';
 
+class NoteAlreadyExists implements Exception {
+  const NoteAlreadyExists(this.path);
+  final String path;
+  @override
+  String toString() => 'Заметка «$path» уже существует.';
+}
+
 /// Persists and reads the notes vault. Every node is addressed by its
 /// `path` (relative to the vault root, `/`-separated, no leading slash).
 abstract class NoteRepository {
@@ -15,10 +22,14 @@ abstract class NoteRepository {
   /// Overwrites the Markdown content of the note at [path].
   Future<void> writeNote(String path, String content);
 
-  /// Creates an empty note named [title] inside the folder at
+  /// Exclusively creates a note named [title] inside the folder at
   /// [parentPath] (empty string for the vault root). Returns the new
   /// note's path.
-  Future<String> createNote(String parentPath, String title);
+  Future<String> createNote(
+    String parentPath,
+    String title, {
+    String initialContent = '',
+  });
 
   /// Creates an empty folder named [title] inside the folder at
   /// [parentPath] (empty string for the vault root). Returns the new

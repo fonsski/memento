@@ -10,11 +10,13 @@ import 'note_editor.dart';
 class TaskSource extends StatefulWidget {
   const TaskSource({
     super.key,
-    required this.task,
+    required this.path,
+    this.task,
     required this.repository,
     required this.autosave,
   });
-  final NoteTask task;
+  final String path;
+  final NoteTask? task;
   final NoteRepository repository;
   final NoteAutosave autosave;
 
@@ -28,7 +30,7 @@ class _TaskSourceState extends State<TaskSource> {
     if (_closing) return;
     FocusScope.of(context).unfocus();
     setState(() => _closing = true);
-    final saved = await widget.autosave.flush(widget.task.path);
+    final saved = await widget.autosave.flush(widget.path);
     if (!mounted) return;
     if (saved) {
       Navigator.pop(context);
@@ -81,7 +83,7 @@ class _TaskSourceState extends State<TaskSource> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            task.path,
+                            widget.path,
                             style: theme.textTheme.labelLarge,
                             overflow: TextOverflow.ellipsis,
                           ),
@@ -94,10 +96,10 @@ class _TaskSourceState extends State<TaskSource> {
                       absorbing: _closing,
                       child: NoteEditor(
                         repository: widget.repository,
-                        path: task.path,
+                        path: widget.path,
                         initialTask: task,
                         onChanged: (value) =>
-                            widget.autosave.edit(task.path, value),
+                            widget.autosave.edit(widget.path, value),
                       ),
                     ),
                   ),

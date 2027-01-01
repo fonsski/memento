@@ -320,6 +320,7 @@ class Plan {
 typedef ProjectKey = ({String area, String project});
 
 class TaskCatalog {
+  final notePaths = <String>{};
   final areas = <String>{};
   final projects = <ProjectKey>{};
   final tags = <String>{};

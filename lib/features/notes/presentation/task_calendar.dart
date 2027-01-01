@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../../core/widgets/workbench.dart';
 import '../domain/planner.dart';
+import '../domain/periodic_notes.dart';
 import 'task_editor.dart';
 
 const calendarMonths = [
@@ -23,10 +24,14 @@ class TaskCalendar extends StatelessWidget {
   const TaskCalendar({
     super.key,
     required this.day,
+    required this.notePaths,
+    required this.actions,
     required this.days,
     required this.select,
   });
   final DateTime day;
+  final Set<String> notePaths;
+  final Widget actions;
   final Map<DateTime, List<NoteTask>> days;
   final ValueChanged<DateTime> select;
 
@@ -54,11 +59,13 @@ class TaskCalendar extends StatelessWidget {
       final date = DateTime(day.year, day.month, n);
       final count = days[date]?.length ?? 0;
       final active = date == day;
+      final hasNote = notePaths.contains(NotePeriod.day.path(date));
       final dot = active ? theme.colorScheme.onPrimary : accent;
       return Semantics(
         button: true,
         selected: active,
-        label: '${dateLabel(date)}, задач $count',
+        label:
+            '${dateLabel(date)}, задач $count${hasNote ? ', есть заметка дня' : ''}',
         excludeSemantics: true,
         onTap: () => select(date),
         child: InkWell(
@@ -99,10 +106,17 @@ class TaskCalendar extends StatelessWidget {
                 ),
                 const SizedBox(height: 3),
                 SizedBox(
-                  height: 4,
+                  height: 7,
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
+                      if (hasNote)
+                        Icon(
+                          Icons.article_rounded,
+                          size: 9,
+                          color: dot,
+                          key: ValueKey('journal-${dayKey(date)}'),
+                        ),
                       for (int i = 0; i < math.min(count, 3); i++)
                         Container(
                           width: 4,
@@ -174,7 +188,9 @@ class TaskCalendar extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(height: 13),
+        const SizedBox(height: 10),
+        actions,
+        const SizedBox(height: 16),
         Text(
           '${dateLabel(day)}  ·  ${days[day]?.length ?? 0}',
           style: theme.textTheme.titleMedium,

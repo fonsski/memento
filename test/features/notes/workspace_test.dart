@@ -1048,6 +1048,96 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets(
+    'spaces keep drafts on failure and switch between independent layouts',
+    (tester) async {
+      await mount(tester);
+      await press(tester, find.text('Полевые записи'));
+      await press(tester, find.text('Основное'));
+      await press(tester, find.text('Новое'));
+      await tester.enterText(find.byType(TextFormField), 'Исследование');
+      await tester.pump();
+      await press(tester, find.text('Создать'));
+      expect(find.text('Исследование'), findsOneWidget);
+      expect(find.text('Озёра Карелии'), findsNothing);
+      await press(tester, find.text('Город между рек'));
+      await press(tester, find.text('Исследование'));
+      await capture(tester, 'spaces');
+      await press(tester, find.text('Основное'));
+      expect(find.text('Озёра Карелии'), findsOneWidget);
+      repository.failWrite = true;
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Озёра Карелии'),
+        'Черновик',
+      );
+      await tester.pump();
+      await press(tester, find.text('Основное'));
+      await press(tester, find.text('Исследование'));
+      expect(find.text('Основное'), findsOneWidget);
+      expect(find.text('Черновик'), findsOneWidget);
+      repository.failWrite = false;
+      await press(tester, find.text('Основное'));
+      await press(tester, find.text('Исследование'));
+      expect(repository.data['Полевые записи'], 'Черновик');
+      expect(find.text('Исследование'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'interactive Lua panel shares state with the gallery and handles events',
+    (tester) async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const channel = MethodChannel('memento/widgets');
+      final events = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        final event = call.arguments['event'] as String;
+        if (event.isNotEmpty) events.add(event);
+        final state = call.arguments['state'] as Map;
+        final n =
+            ((state['count'] as num?) ?? 0).toInt() + (event == 'add' ? 1 : 0);
+        final active = event == 'pause' || state['pause'] == 1;
+        return {
+          'kind': 'progress',
+          'title': 'Фокус',
+          'detail': 'Сессии · $n из 4',
+          'value': n / 4,
+          'controls': [
+            {'id': 'add', 'kind': 'button', 'label': '+ Сессия'},
+            {'id': 'reset', 'kind': 'button', 'label': 'Сбросить'},
+            {
+              'id': 'pause',
+              'kind': 'toggle',
+              'label': 'Перерыв',
+              'active': active,
+            },
+          ],
+          'state': {'count': n, 'pause': active ? 1 : 0},
+        };
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await mount(tester, dark: true);
+      await press(tester, find.byTooltip('Вкладки и панели'));
+      await press(tester, find.text('Виджеты'));
+      await press(tester, find.byType(Switch).last);
+      await press(tester, find.text('Открыть панель'));
+      await press(tester, find.text('+ Сессия').last);
+      expect(find.text('25%'), findsNWidgets(2));
+      await press(tester, find.text('Перерыв').first);
+      expect(events, ['add', 'pause']);
+      expect(
+        tester
+            .widgetList<FilterChip>(find.byType(FilterChip))
+            .every((chip) => chip.selected),
+        isTrue,
+      );
+      await press(tester, find.text('Город между рек'));
+      await capture(tester, 'focus-panel');
+      expect(find.text('25%'), findsOneWidget);
+    },
+    skip: !Platform.isMacOS,
+  );
+
   testWidgets('countdown can set or clear a time and opt into reminders', (
     tester,
   ) async {

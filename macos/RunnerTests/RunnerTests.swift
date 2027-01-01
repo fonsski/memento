@@ -102,6 +102,29 @@ extension RunnerTests {
     }
   }
 
+  func testInteractivePanel() {
+    func run(_ source: String) -> [String: Any]? {
+      WorkspaceTools.render(source, date: "2027-01-01", done: 0, total: 0,
+                            event: "inc", state: ["n": 3.5])
+    }
+    let result = run("""
+      local s=memento.state
+      if memento.event=='inc' then s.n=s.n+1 end
+      return memento.panel{kind='text',title='Тест',controls={
+        {kind='button',id='inc',label='Ещё'},
+        {kind='toggle',id='on',label='Включить',active=s.n>4}}}
+      """)
+    XCTAssertEqual((result?["state"] as? [String: Double])?["n"], 4.5)
+    let controls = result?["controls"] as? [[String: Any]]
+    XCTAssertEqual(controls?.first?["label"] as? String, "Ещё")
+    XCTAssertEqual(controls?.last?["active"] as? Bool, true)
+    for code in ["memento.state.n=1/0", "memento.state.n={}", "memento.state['']=0",
+                 "for i=1,17 do memento.state['a'..i]=i end",
+                 "local c={kind='button',label='a',id='a'} return {title='x',kind='text',controls={c,c}}"] {
+      XCTAssertNil(run("do " + code + " end return {kind='text',title='x'}"))
+    }
+  }
+
   @MainActor func testEmbedAddresses() {
     XCTAssertNotNil(EmbedView.remoteURL("https://example.org/"))
     for url in ["file:///tmp", "javascript:void(0)", "http://example.org", "https://a@b", "data:text/html,test"] {

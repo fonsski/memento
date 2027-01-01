@@ -20,6 +20,7 @@ import 'graph_view.dart';
 import 'note_editor.dart';
 import 'task_source.dart';
 import '../../workspace/desk.dart';
+import '../../workspace/spaces_dialog.dart';
 import '../../workspace/desk_store.dart';
 import '../../workspace/desk_panels.dart';
 import '../../workspace/preferences.dart';
@@ -126,6 +127,28 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     unawaited(_persist());
   }
 
+  Future<void> _spaces() async {
+    if (_busy || !_restored) return;
+    _scaffold.currentState?.closeDrawer();
+    final change = await showDialog<SpaceChange>(
+      context: context,
+      builder: (_) => SpacesDialog(_desk),
+    );
+    if (!mounted || change == null) return;
+    await _afterSave(() async {
+      final next = _desk.copyForChange(
+        flattenNotes(_tree ?? []).map((n) => n.id).toSet(),
+      );
+      change(next);
+      await widget.store?.write(next.encode());
+      if (!mounted) return;
+      setState(() {
+        _keys.removeWhere((id, _) => next.location(id) == null);
+        _desk = next;
+      });
+    });
+  }
+
   void _select(String id) {
     if (_busy) return;
     _scaffold.currentState?.closeDrawer();
@@ -135,7 +158,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
     unawaited(
       _afterSave(() {
-        _desk.open(id);
+        _desk.open(id, at: id.startsWith('/lua/') ? Dock.right : null);
         _changed();
       }),
     );
@@ -169,17 +192,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (!await _autosave.flush(path) || !mounted) return;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => WorkspaceScope(
-          wide: _desk.wide,
-          enabled: Set.of(_desk.extensions),
-          load: _widgetTasks,
-          revision: _revision,
-          scripts: _desk.scripts,
-          child: TaskSource(
-            path: path,
-            task: task,
-            repository: widget.repository,
-            autosave: _autosave,
+        builder: (_) => StatefulBuilder(
+          builder: (_, refresh) => WorkspaceScope(
+            desk: _desk,
+            changed: () {
+              _changed();
+              refresh(() {});
+            },
+            wide: _desk.wide,
+            enabled: Set.of(_desk.extensions),
+            load: _widgetTasks,
+            revision: _revision,
+            child: TaskSource(
+              path: path,
+              task: task,
+              repository: widget.repository,
+              autosave: _autosave,
+            ),
           ),
         ),
       ),
@@ -378,10 +407,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     await _afterSave(() async {
       final String newPath = await widget.repository.rename(node.id, title);
       if (!mounted) return;
-      for (final id in _desk.tabs.where((id) => _affected(node, id)).toList()) {
-        _keys.remove(id);
-        _desk.rename(id, newPath + id.substring(node.id.length));
-      }
+      _keys.removeWhere((id, _) => _affected(node, id));
+      _desk.changePath(node.id, newPath, folder: node.isFolder);
       _changed();
       await _loadTree();
     });
@@ -396,10 +423,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     await _afterSave(() async {
       await widget.repository.delete(node.id);
       if (!mounted) return;
-      for (final id in _desk.tabs.where((id) => _affected(node, id)).toList()) {
-        _keys.remove(id);
-        _desk.close(id);
-      }
+      _keys.removeWhere((id, _) => _affected(node, id));
+      _desk.changePath(node.id, null, folder: node.isFolder);
       _changed();
       await _loadTree();
     });
@@ -488,6 +513,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final compact = MediaQuery.sizeOf(context).width < 700;
     void create(int index) => unawaited(_createNote('', template: index));
     final sidebar = WorkspaceRail(
+      space: _desk.active,
+      spaces: _spaces,
       settings: () => _select(Desk.settings),
       tree: _buildTreeArea(),
       graphActive: _showGraph,
@@ -527,8 +554,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ),
     );
     return WorkspaceScope(
+      desk: _desk,
+      changed: _changed,
       load: _widgetTasks,
-      scripts: _desk.scripts,
       revision: _revision,
       wide: _desk.wide,
       enabled: Set.of(_desk.extensions),
@@ -549,6 +577,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ]) ...{
               LogicalKeySet(key, LogicalKeyboardKey.comma): () =>
                   _select(Desk.settings),
+              LogicalKeySet(
+                key,
+                LogicalKeyboardKey.shift,
+                LogicalKeyboardKey.keyP,
+              ): _spaces,
               LogicalKeySet(key, LogicalKeyboardKey.keyT): _showSearch,
               if (_desk.current case final current?)
                 LogicalKeySet(key, LogicalKeyboardKey.keyW): () =>
@@ -644,7 +677,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         path: widget.vaultPath,
         widgets: () => _select(Desk.widgets),
       ),
-      Desk.widgets => WidgetsPage(desk: _desk, changed: _changed),
+      Desk.widgets => WidgetsPage(
+        desk: _desk,
+        changed: _changed,
+        openPanel: (id) => _select('/lua/$id'),
+      ),
+      final String path when path.startsWith('/lua/') => ListView(
+        padding: const EdgeInsets.all(14),
+        children: [LuaCard(path.substring(5))],
+      ),
       _ => NoteEditor(
         repository: widget.repository,
         path: id,

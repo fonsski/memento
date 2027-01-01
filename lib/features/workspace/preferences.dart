@@ -6,7 +6,8 @@ class WorkspaceScope extends InheritedWidget {
   const WorkspaceScope({
     super.key,
     required this.revision,
-    required this.scripts,
+    required this.desk,
+    required this.changed,
     required this.load,
     required this.wide,
     required this.enabled,
@@ -14,7 +15,8 @@ class WorkspaceScope extends InheritedWidget {
   });
   final Future<List<NoteTask>> Function() load;
   final int revision;
-  final Map<String, String> scripts;
+  final Desk desk;
+  final VoidCallback changed;
   final bool wide;
   final Set<String> enabled;
   static WorkspaceScope? of(BuildContext context) =>
@@ -157,7 +159,7 @@ class Preferences extends StatelessWidget {
             section('О приложении'),
             const ListTile(
               title: Text('Memento'),
-              subtitle: Text('Версия 1.1.0 · сборка 2'),
+              subtitle: Text('Версия 1.2.0 · сборка 3'),
             ),
           ],
         ),

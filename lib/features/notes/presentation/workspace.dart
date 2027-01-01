@@ -26,6 +26,8 @@ class WorkspaceRail extends StatelessWidget {
   const WorkspaceRail({
     super.key,
     required this.tree,
+    required this.space,
+    required this.spaces,
     required this.settings,
     required this.graphActive,
     required this.tasksActive,
@@ -40,6 +42,8 @@ class WorkspaceRail extends StatelessWidget {
     required this.create,
   });
   final Widget tree;
+  final String space;
+  final VoidCallback spaces;
   final VoidCallback settings;
   final bool graphActive, tasksActive;
   final VoidCallback tasks;
@@ -104,7 +108,7 @@ class WorkspaceRail extends StatelessWidget {
             Expanded(
               child: LayoutBuilder(
                 builder: (context, box) {
-                  final short = box.maxHeight < 355;
+                  final short = box.maxHeight < 405;
                   final header = Padding(
                     padding: const EdgeInsets.fromLTRB(12, 16, 12, 4),
                     child: Column(
@@ -131,6 +135,17 @@ class WorkspaceRail extends StatelessWidget {
                                 newNote,
                               ),
                             ],
+                          ),
+                        ),
+                        Tooltip(
+                          message: 'Рабочие пространства',
+                          child: action(
+                            Icons.dashboard_outlined,
+                            space.isEmpty ? 'Временное' : space,
+                            spaces,
+                            shortcut: theme.platform == TargetPlatform.macOS
+                                ? '⇧ ⌘ P'
+                                : 'Ctrl ⇧ P',
                           ),
                         ),
                         action(

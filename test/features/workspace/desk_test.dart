@@ -12,6 +12,90 @@ import 'package:memento/features/notes/domain/block_serializer.dart';
 
 void main() {
   test(
+    'legacy layout migrates, copies are independent, paths track all spaces',
+    () {
+      final d = Desk.read(
+        {
+          'schema': 1,
+          'center': {
+            'tabs': ['A/1', 'B'],
+          },
+          'hidden': true,
+        },
+        {'A/1', 'B'},
+      );
+      expect(d.active, 'Основное');
+      d.open('/lua/$focusId', at: Dock.right);
+      d.states[focusId] = {'count': 2};
+      d.create('Работа', copy: true);
+      d.close('B');
+      d.sizes[Dock.right] = 500;
+      d.changePath('A', 'C', folder: true);
+      d.renameSpace('Работа', 'Фокус');
+      expect(() => d.create('фокус'), throwsArgumentError);
+      expect(() => d.create('  '), throwsArgumentError);
+      final next = Desk.read(d.encode(), {'B', 'C/1'});
+      expect(next.active, 'Фокус');
+      expect(next.hidden, isTrue);
+      expect(next.sizes[Dock.right], 500);
+      expect(next.tabs, ['C/1', '/lua/$focusId']);
+      expect(next.states[focusId], {'count': 2});
+      next.activate('Основное');
+      expect(next.sizes[Dock.right], 400);
+      expect(next.tabs, ['C/1', 'B', '/lua/$focusId']);
+      next.changePath('C', null, folder: true);
+      next.removeSpace('Основное');
+      expect(next.active, 'Фокус');
+      expect(next.tabs, ['/lua/$focusId']);
+      expect(() => next.removeSpace('Фокус'), throwsArgumentError);
+      next.restore = false;
+      final blank = Desk.read(next.encode(), {});
+      expect(blank.tabs, isEmpty);
+      blank.open(Desk.graph);
+      expect(blank.encode().containsKey('temporary'), isFalse);
+      final copy = blank.copyForChange({});
+      copy.create('Временная копия', copy: true);
+      expect(copy.current, Desk.graph);
+      blank.activate('Фокус');
+      expect(blank.current, '/lua/$focusId');
+    },
+  );
+
+  test('reject invalid local state and malformed or duplicate controls', () {
+    const button = {'id': 'ok', 'kind': 'button', 'label': 'OK'};
+    for (final data in [
+      {
+        'controls': [button, button],
+      },
+      {
+        'controls': [
+          {...button, 'kind': 'toggle'},
+        ],
+      },
+      {
+        'controls': [
+          {...button, 'id': '%'},
+        ],
+      },
+      {'controls': List.filled(13, button)},
+      {
+        'state': {'bad': double.infinity},
+      },
+      {
+        'state': {'k': 'x'},
+      },
+      {
+        'state': {for (var i = 0; i < 17; i++) 'k$i': 1},
+      },
+    ]) {
+      expect(
+        () => WidgetSpec.decode({'kind': 'text', 'title': 'yes', ...data}),
+        throwsFormatException,
+      );
+    }
+  });
+
+  test(
     'countdown preserves local minutes, schedules only on opt in and never adds tasks',
     () {
       const item = Insert(

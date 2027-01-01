@@ -6,7 +6,8 @@ import 'preferences.dart';
 import 'widget_engine.dart';
 
 class WidgetCard extends StatelessWidget {
-  const WidgetCard(this.spec, {super.key});
+  const WidgetCard(this.spec, {super.key, this.dispatch});
+  final ValueChanged<String>? dispatch;
   final WidgetSpec spec;
   @override
   Widget build(BuildContext context) {
@@ -67,6 +68,33 @@ class WidgetCard extends StatelessWidget {
               padding: const EdgeInsets.only(top: 10),
               child: Text(spec.detail, style: theme.textTheme.bodyMedium),
             ),
+          if (spec.controls.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 14),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  for (final control in spec.controls)
+                    if (control.active case final active?)
+                      FilterChip(
+                        label: Text(control.label),
+                        selected: active,
+                        onSelected: dispatch == null
+                            ? null
+                            : (_) => dispatch?.call(control.id),
+                      )
+                    else
+                      OutlinedButton(
+                        onPressed: dispatch == null
+                            ? null
+                            : () => dispatch?.call(control.id),
+                        child: Text(control.label),
+                      ),
+                ],
+              ),
+            ),
         ],
       ),
     );
@@ -97,24 +125,84 @@ class _LuaCardState extends State<LuaCard> {
 
   void _update() {
     final scope = WorkspaceScope.of(context);
-    final source = scope?.scripts[widget.id];
+    final source = scope?.desk.scripts[widget.id];
     if (scope == null || !scope.enabled.contains(widget.id) || source == null) {
       _key = null;
       _future = null;
       return;
     }
-    final key = (widget.id, source, scope.revision);
+    final state = scope.desk.states[widget.id] ?? const <String, double>{};
+    final key = (widget.id, source, scope.revision, state);
     if (_key == key) return;
     _key = key;
     _future = scope.load().then((tasks) async {
       if (!mounted || key != _key) throw StateError('Disabled');
       return const WidgetEngine().run(
         source,
+        state: state,
         now: DateTime.now(),
         done: tasks.where((t) => t.done).length,
         total: tasks.length,
       );
     });
+  }
+
+  bool _sending = false;
+  Future<void> _dispatch(String event) async {
+    final scope = WorkspaceScope.of(context);
+    final id = widget.id;
+    final desk = scope?.desk;
+    final source = desk?.scripts[id];
+    if (_sending ||
+        scope == null ||
+        desk == null ||
+        source == null ||
+        !desk.extensions.contains(id)) {
+      return;
+    }
+    final before = desk.states[id];
+    setState(() => _sending = true);
+    try {
+      final tasks = await scope.load();
+      if (!mounted ||
+          !desk.extensions.contains(id) ||
+          desk.scripts[id] != source) {
+        return;
+      }
+      final result = await const WidgetEngine().run(
+        source,
+        state: before ?? const {},
+        event: event,
+        now: DateTime.now(),
+        done: tasks.where((t) => t.done).length,
+        total: tasks.length,
+      );
+      if (!mounted ||
+          widget.id != id ||
+          !identical(WorkspaceScope.of(context)?.desk, desk) ||
+          !desk.extensions.contains(id) ||
+          desk.scripts[id] != source) {
+        return;
+      }
+      if (!identical(before, desk.states[id])) {
+        throw StateError('Concurrent update');
+      }
+      desk.states[id] = result.state;
+      scope.changed();
+      _update();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Не удалось применить действие виджета. Повторите попытку.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
   }
 
   @override
@@ -125,7 +213,7 @@ class _LuaCardState extends State<LuaCard> {
       );
     }
     return FutureBuilder<WidgetSpec>(
-      key: ValueKey(_key),
+      key: ValueKey(widget.id),
       future: _future,
       builder: (_, snapshot) {
         if (snapshot.hasError) {
@@ -137,14 +225,25 @@ class _LuaCardState extends State<LuaCard> {
           );
         }
         if (!snapshot.hasData) return const LinearProgressIndicator();
-        return WidgetCard(snapshot.requireData);
+        return WidgetCard(
+          snapshot.requireData,
+          dispatch: _sending || snapshot.connectionState != ConnectionState.done
+              ? null
+              : _dispatch,
+        );
       },
     );
   }
 }
 
 class WidgetsPage extends StatelessWidget {
-  const WidgetsPage({super.key, required this.desk, required this.changed});
+  const WidgetsPage({
+    super.key,
+    required this.desk,
+    required this.changed,
+    required this.openPanel,
+  });
+  final ValueChanged<String> openPanel;
   final Desk desk;
   final VoidCallback changed;
   Future<void> _edit(BuildContext context, String? id) async {
@@ -155,6 +254,7 @@ class WidgetsPage extends StatelessWidget {
     if (result == null || !context.mounted) return;
     desk.scripts[result.$1] = result.$2;
     desk.extensions.remove(result.$1);
+    desk.states.remove(result.$1);
     changed();
   }
 
@@ -185,16 +285,18 @@ class WidgetsPage extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    entry.key == sampleId ? 'Обзор задач' : entry.key,
+                    scriptTitle(entry.key),
                     style: theme.textTheme.titleSmall,
                   ),
                 ),
                 Tool(
                   Icons.code,
-                  entry.key == sampleId ? 'Код примера' : 'Изменить код',
+                  examples.containsKey(entry.key)
+                      ? 'Код примера'
+                      : 'Изменить код',
                   () => _edit(context, entry.key),
                 ),
-                if (entry.key != sampleId)
+                if (!examples.containsKey(entry.key))
                   Tool(Icons.delete_outline, 'Удалить расширение', () async {
                     final ok = await showDialog<bool>(
                       context: context,
@@ -215,6 +317,8 @@ class WidgetsPage extends StatelessWidget {
                     if (ok != true || !context.mounted) return;
                     desk.extensions.remove(entry.key);
                     desk.scripts.remove(entry.key);
+                    desk.states.remove(entry.key);
+                    desk.changePath('/lua/${entry.key}', null);
                     changed();
                   }),
                 Switch.adaptive(
@@ -231,7 +335,17 @@ class WidgetsPage extends StatelessWidget {
               ],
             ),
             if (desk.extensions.contains(entry.key))
-              LuaCard(entry.key, key: ValueKey(entry.key)),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  LuaCard(entry.key, key: ValueKey(entry.key)),
+                  TextButton.icon(
+                    onPressed: () => openPanel(entry.key),
+                    icon: const Icon(Icons.dock_outlined, size: 17),
+                    label: const Text('Открыть панель'),
+                  ),
+                ],
+              ),
           ],
           const SizedBox(height: 18),
           Align(
@@ -258,7 +372,7 @@ class _ScriptDialog extends StatefulWidget {
 
 class _ScriptDialogState extends State<_ScriptDialog> {
   late final name = TextEditingController(
-    text: widget.id == sampleId ? null : widget.id,
+    text: examples.containsKey(widget.id) ? null : widget.id,
   );
   late final code = TextEditingController(
     text: widget.desk.scripts[widget.id] ?? overviewLua,
@@ -273,7 +387,7 @@ class _ScriptDialogState extends State<_ScriptDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final editing = widget.id != null && widget.id != sampleId;
+    final editing = widget.id != null && !examples.containsKey(widget.id);
     return AlertDialog(
       scrollable: true,
       title: Text(editing ? 'Изменить виджет' : 'Новый виджет Lua'),
@@ -300,7 +414,7 @@ class _ScriptDialogState extends State<_ScriptDialog> {
                 fontSize: 13,
               ),
               decoration: InputDecoration(
-                labelText: 'Lua 5.5 · API 1',
+                labelText: 'Lua 5.5 · API 2',
                 errorText: error,
                 errorMaxLines: 3,
               ),

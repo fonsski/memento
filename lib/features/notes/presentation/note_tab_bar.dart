@@ -162,6 +162,8 @@ class _NoteTab extends StatelessWidget {
                   Desk.graph => Icons.hub_rounded,
                   Desk.settings => Icons.settings_outlined,
                   Desk.widgets => Icons.widgets_outlined,
+                  final id when id.startsWith('/lua/') =>
+                    Icons.extension_outlined,
                   _ => Icons.article_outlined,
                 },
                 size: 15,

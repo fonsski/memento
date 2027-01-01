@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import '../notes/domain/plan.dart';
+import 'extension_data.dart';
 
 const sampleId = 'overview';
 const overviewLua = '''
@@ -87,9 +88,11 @@ class WidgetSpec {
     this.title,
     this.detail, {
     this.progress,
+    this.action,
     this.controls = const [],
     this.state = const {},
   });
+  final ExtensionAction? action;
   final List<WidgetControl> controls;
   final Map<String, double> state;
   final String title, detail;
@@ -108,10 +111,19 @@ class WidgetSpec {
         detail.length > 500) {
       throw const FormatException();
     }
+    final action = json['action'] == null
+        ? null
+        : ExtensionAction.decode(json['action']);
     final state = decodeState(json['state'] ?? const {});
     final controls = _controls(json['controls'] ?? const []);
     if (kind == 'text') {
-      return WidgetSpec(title, detail, state: state, controls: controls);
+      return WidgetSpec(
+        title,
+        detail,
+        action: action,
+        state: state,
+        controls: controls,
+      );
     }
     if (kind != 'progress' ||
         value is! num ||
@@ -125,6 +137,7 @@ class WidgetSpec {
       detail,
       state: state,
       controls: controls,
+      action: action,
       progress: value.toDouble(),
     );
   }
@@ -133,15 +146,36 @@ class WidgetSpec {
 class WidgetEngine {
   const WidgetEngine();
   static const channel = MethodChannel('memento/widgets');
+  Future<(String, String)?> pick() async {
+    final file = await channel.invokeMapMethod<String, String>('pickExtension');
+    if (file == null) return null;
+    final code = file['source'];
+    final name = file['name'];
+    if (name == null || code == null) {
+      throw const FormatException('Не удалось прочитать файл.');
+    }
+    return (name, code.replaceFirst(RegExp(r'^\uFEFF'), ''));
+  }
+
+  Future<void> validate(String source) async {
+    if (await channel.invokeMethod<bool>('validate', source) != true) {
+      throw const FormatException(
+        'Ошибка синтаксиса Lua или превышен лимит памяти.',
+      );
+    }
+  }
+
   Future<WidgetSpec> run(
     String source, {
     required DateTime now,
     required int done,
     required int total,
     String event = '',
+    Map<String, Object> input = const {},
     Map<String, double> state = const {},
   }) async {
     final result = await channel.invokeMethod<Object>('render', {
+      ...input,
       'source': source,
       'date': dayKey(now),
       'done': done,
@@ -149,6 +183,10 @@ class WidgetEngine {
       'event': event,
       'state': state,
     });
-    return WidgetSpec.decode(result);
+    final spec = WidgetSpec.decode(result);
+    if (event.isEmpty && spec.action != null) {
+      throw const FormatException('Действие без нажатия');
+    }
+    return spec;
   }
 }

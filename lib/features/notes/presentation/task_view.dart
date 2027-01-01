@@ -40,9 +40,11 @@ class TaskView extends StatefulWidget {
     required this.save,
     required this.input,
     this.revision = 0,
+    this.calendar,
     this.refreshReminders,
   });
   final int revision;
+  final (DateTime, int)? calendar;
   final Planner planner;
   final Future<void> Function(String path, {NoteTask? task}) open;
   final Future<bool> Function(Future<void> Function()) save;
@@ -176,6 +178,7 @@ class _TaskViewState extends State<TaskView> {
   @override
   void initState() {
     super.initState();
+    _calendarDay = widget.calendar?.$1;
     _future = widget.planner.load(catalog: _catalog);
     _rollover();
   }
@@ -183,6 +186,14 @@ class _TaskViewState extends State<TaskView> {
   @override
   void didUpdateWidget(TaskView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.calendar != oldWidget.calendar && widget.calendar != null) {
+      _calendarDay = widget.calendar?.$1;
+      _searching = false;
+      _searchField.clear();
+      _group = null;
+      _tag = null;
+      _overview = false;
+    }
     if (widget.revision != oldWidget.revision) _refresh();
   }
 

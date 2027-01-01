@@ -117,6 +117,7 @@ class Planner {
 
   Future<List<NoteTask>> load({
     TaskCatalog? catalog,
+    void Function(String path, String content)? onDocument,
     bool includeCountdownReminders = false,
   }) async {
     final tasks = <NoteTask>[];
@@ -124,6 +125,7 @@ class Planner {
       if (NotePeriod.isTemplate(note.id)) continue;
       catalog?.notePaths.add(note.id);
       final raw = await repository.readNote(note.id);
+      onDocument?.call(note.id, raw);
       if (includeCountdownReminders) {
         tasks.addAll(countdownReminders(note.id, raw));
       }

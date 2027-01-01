@@ -20,11 +20,14 @@ import 'graph_view.dart';
 import 'note_editor.dart';
 import 'task_source.dart';
 import '../../workspace/desk.dart';
+import '../../workspace/extension_data.dart';
+import '../../workspace/extension_manifest.dart';
 import '../../workspace/spaces_dialog.dart';
 import '../../workspace/desk_store.dart';
 import '../../workspace/desk_panels.dart';
 import '../../workspace/preferences.dart';
 import '../../workspace/widgets_page.dart';
+import '../../workspace/extension_manager.dart';
 import 'note_tree.dart';
 import 'note_tree_context_menu.dart';
 import 'note_tree_dialogs.dart';
@@ -91,19 +94,117 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final _quickInput = FocusNode();
   int _revision = 0;
   int _cachedRevision = -1;
-  Future<List<NoteTask>>? _snapshot;
-  Future<List<NoteTask>> _widgetTasks() {
-    if (_cachedRevision != _revision) {
+  Future<ExtensionData>? _snapshot;
+  bool _includesNotes = false;
+  Future<ExtensionData> _widgetData() {
+    final includeNotes = _desk.grants.values.any(
+      (rights) => rights.contains(ExtensionAccess.notesRead),
+    );
+    if (_cachedRevision != _revision || includeNotes != _includesNotes) {
+      _includesNotes = includeNotes;
       _cachedRevision = _revision;
-      _snapshot = Planner(widget.repository).load().onError((
-        Object error,
-        StackTrace stack,
-      ) {
-        _cachedRevision = -1;
-        Error.throwWithStackTrace(error, stack);
-      });
+      _snapshot =
+          ExtensionData.load(
+            widget.repository,
+            includeNotes: includeNotes,
+          ).onError((Object error, StackTrace stack) {
+            _cachedRevision = -1;
+            Error.throwWithStackTrace(error, stack);
+          });
     }
     return _snapshot!;
+  }
+
+  (DateTime, int)? _calendar;
+  Future<bool> _perform(
+    String id,
+    ExtensionRequest request, {
+    bool source = false,
+  }) async {
+    if (!mounted || _busy) return false;
+    final desk = _desk;
+    final rights = desk.grants[id];
+    bool allowed() =>
+        mounted &&
+        identical(desk, _desk) &&
+        desk.extensions.contains(id) &&
+        identical(rights, desk.grants[id]) &&
+        rights != null &&
+        rights.contains(request.action.kind.access);
+    if (!allowed()) return false;
+    if (request.createDaily) {
+      if (!await _autosave.flushAll() || !allowed()) return false;
+      request = await request.withDailyContent(widget.repository);
+      if (!mounted || !allowed()) return false;
+    }
+    if (request.writes) {
+      final accepted = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          scrollable: true,
+          title: Text(request.label),
+          content: SizedBox(
+            width: 440,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Расширение «${desk.manifest(id).name}» · $id',
+                  style: Theme.of(c).textTheme.labelLarge,
+                ),
+                const Divider(height: 26),
+                SelectableText(request.preview),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Подтвердить'),
+            ),
+          ],
+        ),
+      );
+      if (accepted != true || !allowed()) return false;
+    }
+    var applied = false;
+    await _afterSave(() async {
+      if (!allowed()) return;
+      await request.apply(widget.repository);
+      if (!mounted) return;
+      applied = true;
+      if (source) Navigator.of(context).pop();
+      if (request.writes) {
+        _reload(request.path);
+        await _loadTree();
+        if (!mounted) return;
+      }
+      switch (request.action.kind) {
+        case ActionKind.calendar:
+          _calendar = (request.day!, (_calendar?.$2 ?? 0) + 1);
+          _desk.open(Desk.tasks);
+        case ActionKind.add:
+        case ActionKind.complete:
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                request.action.kind == ActionKind.add
+                    ? 'Задача добавлена'
+                    : 'Задача завершена',
+              ),
+            ),
+          );
+        default:
+          _desk.open(request.path);
+      }
+      _changed();
+    });
+    return applied;
   }
 
   bool _restored = false;
@@ -144,6 +245,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (!mounted) return;
       setState(() {
         _keys.removeWhere((id, _) => next.location(id) == null);
+        if (next.location(Desk.tasks) == null) _calendar = null;
         _desk = next;
       });
     });
@@ -175,6 +277,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void _close(String id) {
     unawaited(
       _afterSave(() {
+        if (id == Desk.tasks) _calendar = null;
         _desk.close(id);
         _keys.remove(id);
         _changed();
@@ -201,7 +304,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             },
             wide: _desk.wide,
             enabled: Set.of(_desk.extensions),
-            load: _widgetTasks,
+            load: _widgetData,
+            perform: (id, request) => _perform(id, request, source: true),
             revision: _revision,
             child: TaskSource(
               path: path,
@@ -556,7 +660,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return WorkspaceScope(
       desk: _desk,
       changed: _changed,
-      load: _widgetTasks,
+      load: _widgetData,
+      perform: _perform,
       revision: _revision,
       wide: _desk.wide,
       enabled: Set.of(_desk.extensions),
@@ -660,6 +765,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Widget _body(String id) {
     final child = switch (id) {
       Desk.tasks => TaskView(
+        calendar: _calendar,
         planner: Planner(widget.repository, written: _reload),
         revision: _revision,
         refreshReminders: () => unawaited(_notify()),

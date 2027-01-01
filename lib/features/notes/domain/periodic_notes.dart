@@ -117,12 +117,21 @@ class PeriodicNotes {
     }
   }
 
-  Future<String> open(NotePeriod period, DateTime selected) async {
+  Future<String> open(
+    NotePeriod period,
+    DateTime selected, {
+    String? initialContent,
+  }) async {
     final tree = await repository.loadTree();
     final path = period.path(selected);
     if (flattenNotes(tree).any((note) => note.id == path)) return path;
-    final source = await _template(period, tree) ?? period.defaultTemplate;
-    final content = period.render(source, selected, DateTime.now());
+    final content =
+        initialContent ??
+        period.render(
+          await _template(period, tree) ?? period.defaultTemplate,
+          selected,
+          DateTime.now(),
+        );
     try {
       return await _create(
         tree,

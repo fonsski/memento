@@ -1,4 +1,5 @@
 import 'widget_engine.dart';
+import 'extension_manifest.dart';
 
 enum Dock {
   center('В центре'),
@@ -97,6 +98,45 @@ class Desk {
   String mode = 'system';
   double scale = 1;
   final scripts = <String, String>{...examples};
+  final grants = <String, Set<ExtensionAccess>>{};
+  ExtensionManifest manifest(String id) => examples.containsKey(id)
+      ? ExtensionManifest(id, scriptTitle(id), '1.0.0', const {})
+      : ExtensionManifest.existing(scripts[id] ?? '', id);
+
+  void enable(String id, Set<ExtensionAccess> access) {
+    if (!scripts.containsKey(id) ||
+        !manifest(id).requested.containsAll(access)) {
+      throw const FormatException('Неверные разрешения расширения');
+    }
+    grants[id] = Set.unmodifiable(access);
+    extensions.add(id);
+  }
+
+  void disable(String id) {
+    extensions.remove(id);
+    grants.remove(id);
+  }
+
+  void install(String id, String code, {bool update = false}) {
+    final parsed = ExtensionManifest.parse(code, id);
+    if (parsed.id != id ||
+        examples.containsKey(id) ||
+        scripts.containsKey(id) != update) {
+      throw const FormatException('Проверьте идентификатор расширения.');
+    }
+    disable(id);
+    states.remove(id);
+    scripts[id] = code;
+  }
+
+  void uninstall(String id) {
+    if (examples.containsKey(id)) throw ArgumentError.value(id);
+    disable(id);
+    states.remove(id);
+    scripts.remove(id);
+    changePath('/lua/$id', null);
+  }
+
   final extensions = <String>{};
 
   Desk copyForChange(Set<String> notes) =>
@@ -110,6 +150,9 @@ class Desk {
     'motion': reduceMotion,
     'wide': wide,
     'extensions': extensions.toList(),
+    'grants': grants.map(
+      (id, set) => MapEntry(id, set.map((e) => e.id).toList()),
+    ),
     'scripts': {...scripts}..removeWhere((id, _) => examples.containsKey(id)),
     'states': states,
     'active': active,
@@ -140,6 +183,20 @@ class Desk {
       desk.extensions.addAll(
         ids.whereType<String>().where(desk.scripts.containsKey),
       );
+    }
+    if (json['grants'] case final Map grants) {
+      for (final id in desk.extensions.toList()) {
+        if (grants[id] case final List stored) {
+          desk.enable(
+            id,
+            desk
+                .manifest(id)
+                .requested
+                .where((a) => stored.contains(a.id))
+                .toSet(),
+          );
+        }
+      }
     }
     if (json['scale'] case final num scale) {
       desk.scale = scale.clamp(.85, 1.3).toDouble();

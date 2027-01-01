@@ -14,6 +14,10 @@ typedef struct {
   const char *event;
   WidgetField *state;
   WidgetControl *controls;
+  void *context;
+  WidgetLookup lookup;
+  WidgetAction *action;
+  int queries;
   size_t used;
 } Render;
 
@@ -43,7 +47,7 @@ static int widget(lua_State *L) {
 
 static void field(lua_State *L, const char *key, char *out, size_t cap) {
   lua_getfield(L, -1, key);
-  if (!(lua_isnil(L, -1) && strcmp(key,"detail")==0)) {
+  if (!(lua_isnil(L, -1) && (!strcmp(key,"detail") || !strcmp(key,"target") || !strcmp(key,"text")))) {
     size_t n;
     const char *s = luaL_checklstring(L, -1, &n);
     if (n >= cap || memchr(s, 0, n)) luaL_error(L, "invalid field");
@@ -113,6 +117,88 @@ static void read_state(lua_State *L, WidgetField *state) {
   }
 }
 
+static Render *request(lua_State *L) {
+  void *context;
+  lua_getallocf(L, &context);
+  Render *r = context;
+  if (++r->queries > 64) luaL_error(L, "query limit");
+  return r;
+}
+
+static const char *argument(lua_State *L) {
+  size_t n;
+  const char *s = luaL_checklstring(L, 1, &n);
+  if (n > 1024 || memchr(s, 0, n)) luaL_error(L, "invalid query");
+  return s;
+}
+
+static int note_search(lua_State *L) {
+  Render *r = request(L);
+  const char *key = argument(L);
+  lua_newtable(L);
+  for (int i = 0; i < 100; ++i) {
+    const char *path = r->lookup(r->context, "search", i, key);
+    if (!path) break;
+    lua_pushstring(L, path);
+    lua_rawseti(L, -2, i+1);
+  }
+  return 1;
+}
+
+static int note_read(lua_State *L) {
+  Render *r = request(L);
+  const char *body = r->lookup(r->context, "read", 0, argument(L));
+  lua_pushstring(L, body);
+  return 1;
+}
+
+static int list_tasks(lua_State *L) {
+  Render *r = request(L);
+  lua_newtable(L);
+  const char *fields[] = {"title", "project", "start", "due", "reminder", "done"};
+  for (int i = 0; i < 500; ++i) {
+    if (!r->lookup(r->context, "title", i, "")) break;
+    lua_newtable(L);
+    lua_pushinteger(L, i+1);
+    lua_setfield(L, -2, "id");
+    for (size_t j = 0; j < sizeof fields / sizeof *fields; ++j) {
+      const char *s = r->lookup(r->context, fields[j], i, "");
+      if (!s) continue;
+      if (!strcmp(fields[j], "done")) lua_pushboolean(L, *s == '1');
+      else lua_pushstring(L, s);
+      lua_setfield(L, -2, fields[j]);
+    }
+    lua_rawseti(L, -2, i+1);
+  }
+  return 1;
+}
+
+static int calendar_day(lua_State *L) {
+  Render *r = request(L);
+  const char *key = argument(L);
+  lua_newtable(L);
+  const char *count = r->lookup(r->context, "count", 0, key);
+  lua_pushinteger(L, count ? atoi(count) : 0);
+  lua_setfield(L, -2, "count");
+  lua_pushboolean(L, r->lookup(r->context, "daily", 0, key) != NULL);
+  lua_setfield(L, -2, "daily");
+  return 1;
+}
+
+static void read_action(lua_State *L, Render *r) {
+  lua_getfield(L, -1, "action");
+  if (!lua_isnil(L, -1)) {
+    if (!*r->event) luaL_error(L, "action requires user event");
+    luaL_checktype(L, -1, LUA_TTABLE);
+    WidgetAction *a = r->action;
+    field(L, "kind", a->kind, sizeof a->kind);
+    if (!*a->kind) luaL_error(L, "empty action");
+    field(L, "target", a->target, sizeof a->target);
+    field(L, "text", a->text, sizeof a->text);
+  }
+  lua_pop(L, 1);
+}
+
 static int render(lua_State *L) {
   Render *r = lua_touserdata(L, 1);
   luaL_requiref(L, "math", luaopen_math, 1);
@@ -130,8 +216,29 @@ static int render(lua_State *L) {
   lua_insert(L, -2); // Keep the original state table below the script result.
   lua_pushcfunction(L, widget); lua_setfield(L, -2, "widget");
   lua_pushstring(L, r->date); lua_setfield(L, -2, "date");
-  lua_pushinteger(L, 2); lua_setfield(L, -2, "api");
+  lua_pushinteger(L, 3); lua_setfield(L, -2, "api");
+  const char *permissions[] = {"notes.read", "notes.write", "tasks.read", "tasks.write", "calendar.read"};
   lua_newtable(L);
+  for (size_t i = 0; i < sizeof permissions / sizeof *permissions; ++i) {
+    lua_pushboolean(L, r->lookup(r->context, permissions[i], 0, "") != NULL);
+    lua_setfield(L, -2, permissions[i]);
+  }
+  lua_setfield(L, -2, "access");
+  if (r->lookup(r->context, "notes.read", 0, "")) {
+    lua_newtable(L);
+    lua_pushcfunction(L, note_search); lua_setfield(L, -2, "search");
+    lua_pushcfunction(L, note_read); lua_setfield(L, -2, "read");
+    lua_setfield(L, -2, "notes");
+  }
+  if (r->lookup(r->context, "calendar.read", 0, "")) {
+    lua_newtable(L);
+    lua_pushcfunction(L, calendar_day); lua_setfield(L, -2, "on");
+    lua_setfield(L, -2, "calendar");
+  }
+  lua_newtable(L);
+  if (r->lookup(r->context, "tasks.read", 0, "")) {
+    lua_pushcfunction(L, list_tasks); lua_setfield(L, -2, "list");
+  }
   lua_pushinteger(L, r->done); lua_setfield(L, -2, "done");
   lua_pushinteger(L, r->total); lua_setfield(L, -2, "total");
   lua_setfield(L, -2, "tasks");
@@ -143,6 +250,7 @@ static int render(lua_State *L) {
   field(L,"title",r->title,512);
   field(L,"detail",r->detail,2048);
   read_controls(L, r->controls);
+  read_action(L, r);
   char kind[16];
   field(L,"kind",kind,sizeof(kind));
   if (strcmp(kind,"progress")==0) {
@@ -157,11 +265,22 @@ static int render(lua_State *L) {
   return 0;
 }
 
+int validate_widget(const char *source) {
+  Render r = {0};
+  if (strlen(source)>64000) return 0;
+  lua_State *L = lua_newstate(limited,&r,luaL_makeseed(NULL));
+  if (!L) return 0;
+  int valid = luaL_loadbufferx(L,source,strlen(source),"widget","t")==LUA_OK;
+  lua_close(L);
+  return valid;
+}
+
 int render_widget(const char *source, const char *date, int done, int total,
                   char *title, char *detail, double *value, const char *event,
-                  WidgetField *state, WidgetControl *controls) {
+                  WidgetField *state, WidgetControl *controls,
+                  void *context, WidgetLookup lookup, WidgetAction *action) {
   if (strlen(source)>64000) return 0;
-  Render r = {source,date,done,total,title,detail,value,event,state,controls,0};
+  Render r = {source,date,done,total,title,detail,value,event,state,controls,context,lookup,action,0,0};
   *value=-1; *title=*detail=0;
   lua_State *L = lua_newstate(limited,&r,luaL_makeseed(NULL));
   if (!L) return 0;

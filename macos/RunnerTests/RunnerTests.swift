@@ -102,6 +102,73 @@ extension RunnerTests {
     }
   }
 
+  func testExtensionFile() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let file = dir.appendingPathComponent("agenda.lua")
+    try Data("return {}".utf8).write(to: file)
+    XCTAssertEqual(try WorkspaceTools.readExtension(file)["source"], "return {}")
+    for data in [Data([0xff]), Data([0]), Data(repeating: 65, count: 64001)] {
+      try data.write(to: file)
+      XCTAssertThrowsError(try WorkspaceTools.readExtension(file))
+    }
+    XCTAssertThrowsError(try WorkspaceTools.readExtension(dir))
+    XCTAssertEqual(validate_widget("return {"), 0)
+    XCTAssertEqual(validate_widget("while true do end"), 1)
+  }
+
+  func testTodayExample() throws {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent()
+    let source = try XCTUnwrap(WorkspaceTools.readExtension(root.appendingPathComponent("examples/today.lua"))["source"])
+    let data: [String: Any] = [
+      "notes": ["Дневник/2027-01-02":"План"],
+      "items": [["title":"Проверка", "done":false, "start":"2027-01-02"]],
+      "calendar":["2027-01-02":["count":1,"daily":true]],
+      "access":["notes.write","tasks.write"]
+    ]
+    for (event, kind) in [("calendar","calendar.open"),("daily","calendar.daily"),
+                          ("add","tasks.create"),("done","tasks.complete")] {
+      let result = try XCTUnwrap(WorkspaceTools.render(source, date:"2027-01-02", done:0, total:1,
+                                                       event:event, data:data))
+      XCTAssertEqual((result["action"] as? [String:String])?["kind"],kind)
+      XCTAssertEqual((result["controls"] as? [[String:Any]])?.count,4)
+    }
+    let restricted = WorkspaceTools.render(source, date:"2027-01-02", done:0, total:1)
+    XCTAssertEqual((restricted?["controls"] as? [[String:Any]])?.count,0)
+  }
+
+  func testExtensionApi() {
+    let data: [String: Any] = [
+      "notes": ["A": "Река", "B": "Озеро"],
+      "items": [["title": "Позвонить", "done": false, "start": "2027-01-02"]],
+      "calendar": ["2027-01-02": ["count": 1, "daily": true]]
+    ]
+    func run(_ source: String, _ event: String = "") -> [String: Any]? {
+      WorkspaceTools.render(source, date: "2027-01-02", done: 0, total: 1, event: event, data: data)
+    }
+    let code = """
+      local n=memento.notes
+      local task=memento.tasks.list()[1]
+      local day=memento.calendar.on(task.start)
+      if task.done or not day.daily or day.count~=1 or memento.api~=3 then return nil end
+      return {kind='text',title=n.read(n.search("рек")[1]),detail=task.title,
+              action={kind='tasks.complete',target=task.id}}
+      """
+    XCTAssertNil(run(code))
+    let result = run(code, "click")
+    XCTAssertEqual(result?["title"] as? String, "Река")
+    XCTAssertEqual(result?["detail"] as? String, "Позвонить")
+    XCTAssertEqual((result?["action"] as? [String:String])?["target"], "1")
+    XCTAssertNil(run("for i=1,65 do memento.notes.read('A') end return {kind='text',title='a'}"))
+    let hidden = WorkspaceTools.render("""
+      if memento.notes or memento.tasks.list or memento.calendar then return nil end
+      return {kind='text',title='ok'}
+      """, date: "", done: 0, total: 0)
+    XCTAssertEqual(hidden?["title"] as? String, "ok")
+  }
+
   func testInteractivePanel() {
     func run(_ source: String) -> [String: Any]? {
       WorkspaceTools.render(source, date: "2027-01-01", done: 0, total: 0,

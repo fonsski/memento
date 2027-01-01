@@ -1,4 +1,4 @@
-import '../notes/domain/planner.dart';
+import 'extension_data.dart';
 import 'package:flutter/material.dart';
 import 'desk.dart';
 
@@ -9,11 +9,13 @@ class WorkspaceScope extends InheritedWidget {
     required this.desk,
     required this.changed,
     required this.load,
+    required this.perform,
     required this.wide,
     required this.enabled,
     required super.child,
   });
-  final Future<List<NoteTask>> Function() load;
+  final Future<ExtensionData> Function() load;
+  final Future<bool> Function(String id, ExtensionRequest request) perform;
   final int revision;
   final Desk desk;
   final VoidCallback changed;

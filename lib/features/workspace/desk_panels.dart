@@ -3,7 +3,6 @@ import '../../../core/widgets/workbench.dart';
 import '../notes/domain/note_tree_node.dart';
 import '../notes/presentation/note_tab_bar.dart';
 import 'desk.dart';
-import 'widget_engine.dart';
 
 class DeskPanels extends StatefulWidget {
   const DeskPanels({
@@ -77,7 +76,7 @@ class _DeskPanelsState extends State<DeskPanels> {
                               NoteTreeNode(
                                 id: id,
                                 title: id.startsWith('/lua/')
-                                    ? scriptTitle(id.substring(5))
+                                    ? desk.manifest(id.substring(5)).name
                                     : Desk.labels[id] ?? id.split('/').last,
                               ),
                           ],
@@ -128,7 +127,7 @@ class _DeskPanelsState extends State<DeskPanels> {
                     for (final id in desk.extensions)
                       PopupMenuItem(
                         value: 'tab:/lua/$id',
-                        child: Text('Панель · ${scriptTitle(id)}'),
+                        child: Text('Панель · ${desk.manifest(id).name}'),
                       ),
                     const PopupMenuDivider(),
                     const PopupMenuItem(

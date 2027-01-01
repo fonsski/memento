@@ -1084,6 +1084,145 @@ void main() {
   );
 
   testWidgets(
+    'extension manager installs, searches, grants, updates and removes',
+    (tester) async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const channel = MethodChannel('memento/widgets');
+      const code =
+          '-- @id today\n-- @name Мой день\n-- @version 1.0.0\n-- @permissions calendar.read, notes.read, notes.write, tasks.read, tasks.write\nreturn memento.panel {kind="text", title="Мой день"}';
+      String? source;
+      var runs = 0;
+      var reads = false;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'pickExtension') {
+          return source == null ? null : {'source': source, 'name': 'today'};
+        }
+        if (call.method == 'validate') return call.arguments != 'bad';
+        runs++;
+        reads = call.arguments['notes'] != null;
+        expect(call.arguments['items'], isNull);
+        return {
+          'kind': 'text',
+          'title': 'План на сегодня',
+          'detail': 'На сегодня · 2',
+        };
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await mount(tester);
+      await press(tester, find.byTooltip('Вкладки и панели'));
+      await press(tester, find.text('Виджеты'));
+      Future<void> pick() => press(tester, find.text('Установить из файла'));
+      await pick();
+      expect(find.text('Установить'), findsNothing);
+      source = 'bad';
+      await pick();
+      expect(find.textContaining('Ошибка синтаксиса'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      source = code;
+      await pick();
+      expect(find.text('Установить расширение?'), findsOneWidget);
+      await press(tester, find.text('Установить'));
+      expect(runs, 0);
+      await press(tester, find.byTooltip('Поиск расширений'));
+      await tester.enterText(find.byType(TextField).first, 'time');
+      await tester.pumpAndSettle();
+      expect(find.text('Расширения не найдены'), findsOneWidget);
+      await tester.enterText(find.byType(TextField).first, 'мой');
+      await tester.pumpAndSettle();
+      expect(find.text('Мой день'), findsOneWidget);
+      await press(tester, find.byTooltip('Поиск расширений'));
+      await press(tester, find.byTooltip('Включить today'));
+      await press(tester, find.text('Читать и искать заметки'));
+      await capture(tester, 'extension-access');
+      await press(tester, find.text('Включить'));
+      expect(reads, isTrue);
+      expect(find.text('На сегодня · 2'), findsOneWidget);
+      await capture(tester, 'extension-manager');
+      await press(tester, find.text('Разрешения · 1 из 5'));
+      await press(tester, find.text('Читать и искать заметки'));
+      await press(tester, find.text('Сохранить'));
+      expect(reads, isFalse);
+      source = code.replaceFirst('1.0.0', '1.1.0');
+      await pick();
+      await press(tester, find.text('Отмена'));
+      expect(find.text('План на сегодня'), findsOneWidget);
+      await pick();
+      await press(tester, find.text('Обновить'));
+      expect(find.text('План на сегодня'), findsNothing);
+      expect(find.textContaining('1.1.0'), findsOneWidget);
+      await press(tester, find.byTooltip('Удалить расширение'));
+      await press(tester, find.text('Удалить'));
+      expect(find.text('Мой день'), findsNothing);
+    },
+    skip: !Platform.isMacOS,
+  );
+
+  testWidgets(
+    'extension action requires approval before writing and can navigate to a calendar date',
+    (tester) async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const channel = MethodChannel('memento/widgets');
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'pickExtension') {
+          return {
+            'source': '-- @permissions tasks.write calendar.read\nreturn {}',
+            'name': 'agenda',
+          };
+        }
+        if (call.method == 'validate') return true;
+        final event = call.arguments['event'];
+        return {
+          'kind': 'text',
+          'title': 'Расписание',
+          'controls': [
+            {'kind': 'button', 'id': 'add', 'label': 'Запланировать обзор'},
+            {'kind': 'button', 'id': 'show', 'label': 'Показать день'},
+          ],
+          if (event == 'add')
+            'action': {
+              'kind': 'tasks.create',
+              'target': '2032-04-04',
+              'text': 'Подвести итоги дня',
+            },
+          if (event == 'show')
+            'action': {'kind': 'calendar.open', 'target': '2032-04-04'},
+        };
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await mount(tester, dark: true);
+      await press(tester, find.byTooltip('Вкладки и панели'));
+      await press(tester, find.text('Виджеты'));
+      await press(tester, find.text('Установить из файла'));
+      await press(tester, find.text('Установить'));
+      await press(tester, find.byTooltip('Включить agenda'));
+      await press(tester, find.text('Создавать и завершать задачи'));
+      await press(
+        tester,
+        find.text('Смотреть расписание и открывать календарь'),
+      );
+      await press(tester, find.text('Включить'));
+      await press(tester, find.text('Запланировать обзор'));
+      expect(repository.data['Задачи'], isNull);
+      await capture(tester, 'extension-confirm');
+      await press(tester, find.text('Отмена'));
+      expect(repository.data['Задачи'], isNull);
+      await press(tester, find.text('Запланировать обзор'));
+      await press(tester, find.text('Подтвердить'));
+      expect(
+        repository.data['Задачи'],
+        contains('Подвести итоги дня @start(2032-04-04)'),
+      );
+      await press(tester, find.text('Показать день'));
+      expect(find.byKey(ValueKey(DateTime(2032, 4, 4))), findsOneWidget);
+      expect(find.text('Подвести итоги дня'), findsWidgets);
+    },
+    skip: !Platform.isMacOS,
+  );
+
+  testWidgets(
     'interactive Lua panel shares state with the gallery and handles events',
     (tester) async {
       final messenger =
@@ -1389,11 +1528,9 @@ void main() {
       const channel = MethodChannel('memento/widgets');
       messenger.setMockMethodCallHandler(
         channel,
-        (call) async => {
-          'kind': 'text',
-          'title': 'Сводка',
-          'detail': 'День в пути',
-        },
+        (call) async => call.method == 'validate'
+            ? true
+            : {'kind': 'text', 'title': 'Сводка', 'detail': 'День в пути'},
       );
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       await mount(tester);

@@ -34,6 +34,7 @@ class MainFlutterWindow: NSWindow {
     setFrameAutosaveName("MementoWorkspace")
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    WorkspaceTools.install(flutterViewController)
     reminders.install(on: flutterViewController.engine.binaryMessenger)
 
     let channel = FlutterMethodChannel(name: "memento/vault", binaryMessenger: flutterViewController.engine.binaryMessenger)

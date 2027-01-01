@@ -1,3 +1,4 @@
+import WebKit
 import Cocoa
 import FlutterMacOS
 import XCTest
@@ -74,5 +75,48 @@ class RunnerTests: XCTestCase {
     print("Memento delivered at \(notification.date)")
     XCTAssertGreaterThan(notification.date.timeIntervalSince1970, start)
     XCTAssertLessThan(notification.date.timeIntervalSince1970, end)
+  }
+}
+
+extension RunnerTests {
+  func testLuaWidget() {
+    func run(_ source: String) -> [String: Any]? {
+      WorkspaceTools.render(source, date: "2027-01-01", done: 2, total: 4)
+    }
+    let result = run("return memento.widget{kind='progress',title=memento.date,value=memento.tasks.done/memento.tasks.total}")
+    XCTAssertEqual(result?["value"] as? Double, 0.5)
+    XCTAssertEqual(result?["title"] as? String, "2027-01-01")
+    XCTAssertNotNil(run("return {kind='text', title='Запись'}"))
+    for source in ["while true do end", "local x='123'; while true do x=x..x end",
+                   "return {kind='progress', title='x', value=0/0}", "return 2", "return io.open('x')",
+                   "return os.execute('')", "return require('io')", "return debug.getinfo(1)"] {
+      XCTAssertNil(run(source))
+    }
+  }
+
+  @MainActor func testEmbedAddresses() {
+    XCTAssertNotNil(EmbedView.remoteURL("https://example.org/"))
+    for url in ["file:///tmp", "javascript:void(0)", "http://example.org", "https://a@b", "data:text/html,test"] {
+      XCTAssertNil(EmbedView.remoteURL(url))
+    }
+  }
+}
+
+extension RunnerTests {
+  @MainActor
+  func testNativeHTMLBlock() async throws {
+    let factory = EmbedFactory()
+    XCTAssertNotNil(factory.createArgsCodec())
+    let view = factory.create(withViewIdentifier: 1, arguments: ["html":"<title>Локальная заметка</title><p>Тест</p>"])
+    view.frame = NSRect(x:0,y:0,width:420,height:240)
+    let web = try XCTUnwrap(view.subviews.first as? WKWebView)
+    XCTAssertFalse(web.configuration.defaultWebpagePreferences.allowsContentJavaScript)
+    XCTAssertFalse(web.configuration.websiteDataStore.isPersistent)
+    for _ in 0..<120 {
+      if web.title == "Локальная заметка" { break }
+      try await Task.sleep(nanoseconds: 50_000_000)
+    }
+    XCTAssertEqual(web.title, "Локальная заметка")
+    XCTAssertEqual(web.frame.width, 420)
   }
 }

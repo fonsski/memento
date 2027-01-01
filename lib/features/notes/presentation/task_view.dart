@@ -39,8 +39,10 @@ class TaskView extends StatefulWidget {
     required this.open,
     required this.save,
     required this.input,
+    this.revision = 0,
     this.refreshReminders,
   });
+  final int revision;
   final Planner planner;
   final Future<void> Function(String path, {NoteTask? task}) open;
   final Future<bool> Function(Future<void> Function()) save;
@@ -176,6 +178,12 @@ class _TaskViewState extends State<TaskView> {
     super.initState();
     _future = widget.planner.load(catalog: _catalog);
     _rollover();
+  }
+
+  @override
+  void didUpdateWidget(TaskView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.revision != oldWidget.revision) _refresh();
   }
 
   void _rollover() {

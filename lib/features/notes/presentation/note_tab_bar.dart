@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/theme/memento_colors.dart';
 import '../domain/note_tree_node.dart';
+import '../../workspace/desk.dart';
 
 /// Open notes share the same tab order as the editor stack.
 /// Purely presentational — which notes are open and which is active is
@@ -13,7 +14,11 @@ class NoteTabBar extends StatelessWidget {
     required this.activeId,
     required this.onSelect,
     required this.onClose,
+    this.drag,
+    this.drop,
   });
+  final ValueChanged<bool>? drag;
+  final void Function(String, String)? drop;
 
   final List<NoteTreeNode> openNotes;
   final String? activeId;
@@ -30,20 +35,87 @@ class NoteTabBar extends StatelessWidget {
 
     return SizedBox(
       height: height,
-      child: ListView(
+      child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
-        children: [
-          for (final NoteTreeNode note in openNotes)
-            _NoteTab(
-              note: note,
-              active: note.id == activeId,
-              onTap: () => onSelect(note),
-              onClose: () => onClose(note),
-            ),
-        ],
+        child: Row(
+          children: [
+            for (final NoteTreeNode note in openNotes)
+              _Reveal(
+                key: ValueKey(note.id),
+                active: note.id == activeId,
+                child: DragTarget<String>(
+                  onAcceptWithDetails: (e) => drop?.call(e.data, note.id),
+                  builder: (context, items, _) => Draggable<String>(
+                    data: note.id,
+                    onDragStarted: () => drag?.call(true),
+                    onDragEnd: (_) => drag?.call(false),
+                    feedback: Material(
+                      elevation: 6,
+                      borderRadius: BorderRadius.circular(8),
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Text(note.title),
+                      ),
+                    ),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        border: Border(
+                          left: BorderSide(
+                            width: 2,
+                            color: items.isEmpty
+                                ? Colors.transparent
+                                : Theme.of(context).colorScheme.primary,
+                          ),
+                        ),
+                      ),
+                      child: _NoteTab(
+                        note: note,
+                        active: note.id == activeId,
+                        onTap: () => onSelect(note),
+                        onClose: () => onClose(note),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
+}
+
+class _Reveal extends StatefulWidget {
+  const _Reveal({super.key, required this.active, required this.child});
+  final bool active;
+  final Widget child;
+  @override
+  State<_Reveal> createState() => _RevealState();
+}
+
+class _RevealState extends State<_Reveal> {
+  @override
+  void initState() {
+    super.initState();
+    _show();
+  }
+
+  @override
+  void didUpdateWidget(_Reveal old) {
+    super.didUpdateWidget(old);
+    if (!old.active) _show();
+  }
+
+  void _show() {
+    if (!widget.active) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.active) return;
+      Scrollable.ensureVisible(context, alignment: .5);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 class _NoteTab extends StatelessWidget {
@@ -85,7 +157,13 @@ class _NoteTab extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
-                Icons.article_outlined,
+                switch (note.id) {
+                  Desk.tasks => Icons.check_circle_outline,
+                  Desk.graph => Icons.hub_rounded,
+                  Desk.settings => Icons.settings_outlined,
+                  Desk.widgets => Icons.widgets_outlined,
+                  _ => Icons.article_outlined,
+                },
                 size: 15,
                 color: active ? theme.colorScheme.primary : mutedColor,
               ),
@@ -103,7 +181,11 @@ class _NoteTab extends StatelessWidget {
               const SizedBox(width: 4),
               InkWell(
                 onTap: onClose,
-                child: Icon(Icons.close, size: 14, color: mutedColor),
+                child: Icon(
+                  note.id.startsWith('/') ? Icons.close_rounded : Icons.close,
+                  size: 14,
+                  color: mutedColor,
+                ),
               ),
             ],
           ),

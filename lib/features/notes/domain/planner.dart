@@ -84,7 +84,13 @@ Iterable<NoteTask> tasksIn(String path, String content) sync* {
 }
 
 class Planner {
-  const Planner(this.repository);
+  const Planner(this.repository, {this.written});
+  final void Function(String)? written;
+  Future<void> _write(String path, String content) async {
+    await repository.writeNote(path, content);
+    written?.call(path);
+  }
+
   final NoteRepository repository;
   static const inbox = 'Задачи';
 
@@ -146,10 +152,10 @@ class Planner {
       ).any((t) => t.index == body.split('\n').length)) {
         throw StateError('Закройте блок кода в конце заметки.');
       }
-      await repository.writeNote(task.path, result);
+      await _write(task.path, result);
       return;
     }
-    await repository.writeNote(task.path, lines.join('\n'));
+    await _write(task.path, lines.join('\n'));
   }
 
   Future<void> add(Plan plan) => _append('- [ ] ${plan.markdown}');
@@ -191,6 +197,6 @@ class Planner {
     if (!_lines(next).any((entry) => entry.$1 == index)) {
       throw StateError('Закройте блок кода в заметке «Задачи».');
     }
-    await repository.writeNote(inbox, next);
+    await _write(inbox, next);
   }
 }

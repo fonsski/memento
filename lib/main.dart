@@ -3,6 +3,7 @@ import 'features/notes/data/mac_reminders.dart';
 import 'package:flutter/material.dart';
 
 import 'app.dart';
+import 'features/workspace/desk_store.dart';
 import 'core/theme/custom_theme.dart';
 import 'core/theme/custom_theme_repository.dart';
 import 'core/theme/theme_settings.dart';
@@ -42,8 +43,15 @@ Future<void> main() async {
     debugPrint('[theme] using default: $error');
     return (null, null);
   });
+  Directory? support;
+  try {
+    support = await DeskStore.directory();
+  } catch (error) {
+    debugPrint('[workspace] $error');
+  }
   runApp(
     MementoApp(
+      support: support,
       repository: repository,
       startSync: _startSync,
       reminders: Platform.isMacOS ? MacReminders() : null,

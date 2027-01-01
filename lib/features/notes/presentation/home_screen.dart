@@ -19,7 +19,11 @@ import '../domain/note_tree_node.dart';
 import 'graph_view.dart';
 import 'note_editor.dart';
 import 'task_source.dart';
-import 'note_tab_bar.dart';
+import '../../workspace/desk.dart';
+import '../../workspace/desk_store.dart';
+import '../../workspace/desk_panels.dart';
+import '../../workspace/preferences.dart';
+import '../../workspace/widgets_page.dart';
 import 'note_tree.dart';
 import 'note_tree_context_menu.dart';
 import 'note_tree_dialogs.dart';
@@ -33,6 +37,8 @@ class HomeScreen extends StatefulWidget {
     super.key,
     required this.repository,
     this.reminders,
+    this.store,
+    this.onMode,
     required this.vaultPath,
     required this.onChangeVault,
     this.syncCoordinator,
@@ -42,6 +48,8 @@ class HomeScreen extends StatefulWidget {
   });
 
   final MacReminders? reminders;
+  final DeskStore? store;
+  final ValueChanged<ThemeMode>? onMode;
   final NoteRepository repository;
 
   /// The vault's on-disk location, shown/edited in the vault-picker
@@ -77,42 +85,106 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   List<NoteTreeNode>? _tree;
   bool _treeFailed = false;
-  List<NoteTreeNode> _openNotes = [];
-  String? _activeNoteId;
-  bool _showGraph = false;
-  bool _tasks = false;
+  Desk _desk = Desk();
+  final _keys = <String, GlobalKey>{};
   final _quickInput = FocusNode();
+  int _revision = 0;
+  int _cachedRevision = -1;
+  Future<List<NoteTask>>? _snapshot;
+  Future<List<NoteTask>> _widgetTasks() {
+    if (_cachedRevision != _revision) {
+      _cachedRevision = _revision;
+      _snapshot = Planner(widget.repository).load().onError((
+        Object error,
+        StackTrace stack,
+      ) {
+        _cachedRevision = -1;
+        Error.throwWithStackTrace(error, stack);
+      });
+    }
+    return _snapshot!;
+  }
 
-  void _openTasks() {
+  bool _restored = false;
+  bool get _tasks => _desk.current == Desk.tasks;
+  bool get _showGraph => _desk.current == Desk.graph;
+  String? get _activeNoteId => _desk.current;
+  Future<void> _persist() async {
+    final store = widget.store;
+    if (store == null || !_restored) return;
+    try {
+      await store.write(_desk.encode());
+    } catch (_) {
+      _showError('Не удалось сохранить раскладку');
+    }
+  }
+
+  void _changed() {
+    if (!mounted) return;
+    setState(() {});
+    widget.onMode?.call(ThemeMode.values.byName(_desk.mode));
+    unawaited(_persist());
+  }
+
+  void _select(String id) {
     if (_busy) return;
     _scaffold.currentState?.closeDrawer();
+    if (!id.startsWith('/')) {
+      _openNote(NoteTreeNode(id: id, title: id.split('/').last));
+      return;
+    }
+    unawaited(
+      _afterSave(() {
+        _desk.open(id);
+        _changed();
+      }),
+    );
+  }
+
+  void _openTasks() {
     if (_tasks) {
       _quickInput.requestFocus();
       return;
     }
+    _select(Desk.tasks);
+  }
+
+  void _close(String id) {
     unawaited(
-      _afterSave(
-        () => setState(() {
-          _showGraph = false;
-          _tasks = true;
-        }),
-      ),
+      _afterSave(() {
+        _desk.close(id);
+        _keys.remove(id);
+        _changed();
+      }, path: id.startsWith('/') ? null : id),
     );
+  }
+
+  void _reload(String path) {
+    if (mounted && _keys.containsKey(path)) setState(() => _keys.remove(path));
   }
 
   Future<void> _openSource(String path, {NoteTask? task}) async {
     if (_busy) return;
     FocusScope.of(context).unfocus();
+    if (!await _autosave.flush(path) || !mounted) return;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => TaskSource(
-          path: path,
-          task: task,
-          repository: widget.repository,
-          autosave: _autosave,
+        builder: (_) => WorkspaceScope(
+          wide: _desk.wide,
+          enabled: Set.of(_desk.extensions),
+          load: _widgetTasks,
+          revision: _revision,
+          scripts: _desk.scripts,
+          child: TaskSource(
+            path: path,
+            task: task,
+            repository: widget.repository,
+            autosave: _autosave,
+          ),
         ),
       ),
     );
+    _reload(path);
   }
 
   Future<bool> _saveTask(Future<void> Function() write) async {
@@ -125,7 +197,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return saved;
   }
 
-  bool _collapsed = false;
   bool _busy = false;
   late final NoteAutosave _autosave;
 
@@ -136,7 +207,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _autosave = NoteAutosave(
       write: (path, content) async {
         await widget.repository.writeNote(path, content);
-        if (mounted) await _notify(path: path, content: content);
+        if (mounted) {
+          if (_desk.location(Desk.tasks) != null ||
+              _desk.extensions.isNotEmpty) {
+            setState(() => _revision++);
+          }
+          await _notify(path: path, content: content);
+        }
       },
       onError: (path, error) =>
           _showError('Не удалось сохранить «$path»: $error'),
@@ -147,6 +224,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   Future<AppExitResponse> didRequestAppExit() async {
     if (_busy) return AppExitResponse.cancel;
+    await _persist();
     return await _autosave.flushAll()
         ? AppExitResponse.exit
         : AppExitResponse.cancel;
@@ -193,7 +271,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     try {
       final List<NoteTreeNode> tree = await widget.repository.loadTree();
       if (!mounted) return;
+      if (!_restored) {
+        if (widget.store case final store?) {
+          try {
+            final data = await store.read();
+            if (!mounted) return;
+            _desk = Desk.read(
+              data,
+              flattenNotes(tree).map((n) => n.id).toSet(),
+            );
+            widget.onMode?.call(ThemeMode.values.byName(_desk.mode));
+          } catch (_) {
+            _showError('Не удалось восстановить раскладку');
+          }
+        }
+        if (!mounted) return;
+        _restored = true;
+      }
       setState(() {
+        _revision++;
         _tree = tree;
         _treeFailed = false;
       });
@@ -226,35 +322,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   void _openNote(NoteTreeNode note) {
     _scaffold.currentState?.closeDrawer();
-    setState(() {
-      _showGraph = false;
-      _tasks = false;
-      if (!_openNotes.any((n) => n.id == note.id)) {
-        _openNotes = [..._openNotes, note];
-      }
-      _activeNoteId = note.id;
-    });
-  }
-
-  Future<void> _closeNote(NoteTreeNode note) {
-    return _afterSave(() => _removeTab(note), path: note.id);
-  }
-
-  void _removeTab(NoteTreeNode note) {
-    final int index = _openNotes.indexWhere((n) => n.id == note.id);
-    if (index == -1) return;
-    setState(() {
-      _openNotes = [..._openNotes]..removeAt(index);
-      if (_activeNoteId != note.id) return;
-      if (_openNotes.isEmpty) {
-        _activeNoteId = null;
-      } else {
-        final int neighbor = index < _openNotes.length
-            ? index
-            : _openNotes.length - 1;
-        _activeNoteId = _openNotes[neighbor].id;
-      }
-    });
+    _desk.open(note.id);
+    _changed();
   }
 
   Future<void> _handleNodeAction(NoteTreeNode node, NoteTreeAction action) {
@@ -309,23 +378,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     await _afterSave(() async {
       final String newPath = await widget.repository.rename(node.id, title);
       if (!mounted) return;
-      setState(() {
-        _openNotes = _openNotes.map((note) {
-          if (!_affected(node, note)) return note;
-          final String id = newPath + note.id.substring(node.id.length);
-          if (note.id == _activeNoteId) _activeNoteId = id;
-          return NoteTreeNode(
-            id: id,
-            title: node.isFolder ? note.title : title,
-          );
-        }).toList();
-      });
+      for (final id in _desk.tabs.where((id) => _affected(node, id)).toList()) {
+        _keys.remove(id);
+        _desk.rename(id, newPath + id.substring(node.id.length));
+      }
+      _changed();
       await _loadTree();
     });
   }
 
-  bool _affected(NoteTreeNode node, NoteTreeNode note) =>
-      node.isFolder ? note.id.startsWith('${node.id}/') : note.id == node.id;
+  bool _affected(NoteTreeNode node, String id) =>
+      node.isFolder ? id.startsWith('${node.id}/') : id == node.id;
 
   Future<void> _delete(NoteTreeNode node) async {
     final bool confirmed = await confirmDelete(context, node.title);
@@ -333,29 +396,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     await _afterSave(() async {
       await widget.repository.delete(node.id);
       if (!mounted) return;
-      for (final NoteTreeNode note in _openNotes.where(
-        (n) => _affected(node, n),
-      )) {
-        _removeTab(note);
+      for (final id in _desk.tabs.where((id) => _affected(node, id)).toList()) {
+        _keys.remove(id);
+        _desk.close(id);
       }
+      _changed();
       await _loadTree();
     });
   }
 
   void _toggleGraph() {
     if (_showGraph) {
-      _scaffold.currentState?.closeDrawer();
-      setState(() => _showGraph = false);
-      return;
+      _close(Desk.graph);
+    } else {
+      _select(Desk.graph);
     }
-    unawaited(
-      _afterSave(
-        () => setState(() {
-          _showGraph = true;
-          _tasks = false;
-        }),
-      ),
-    );
   }
 
   void _handleGraphNodeTap(GraphNode node) {
@@ -433,6 +488,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final compact = MediaQuery.sizeOf(context).width < 700;
     void create(int index) => unawaited(_createNote('', template: index));
     final sidebar = WorkspaceRail(
+      settings: () => _select(Desk.settings),
       tree: _buildTreeArea(),
       graphActive: _showGraph,
       tasksActive: _tasks,
@@ -446,159 +502,159 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       sync: widget.syncCoordinator == null ? null : _openSync,
       create: create,
     );
-    void collapse() => setState(() => _collapsed = !_collapsed);
-    return CallbackShortcuts(
-      bindings: {
-        for (final key in [
-          LogicalKeyboardKey.control,
-          LogicalKeyboardKey.meta,
-        ]) ...{
-          LogicalKeySet(key, LogicalKeyboardKey.keyK): _showSearch,
-          LogicalKeySet(key, LogicalKeyboardKey.keyJ): _openTasks,
-          LogicalKeySet(key, LogicalKeyboardKey.keyN): () => create(0),
-          if (!compact)
-            LogicalKeySet(key, LogicalKeyboardKey.backslash): collapse,
-        },
-      },
-      child: Focus(
-        autofocus: true,
-        child: Scaffold(
-          key: _scaffold,
-          drawer: compact
-              ? Drawer(
-                  width: _sidebarWidth,
-                  child: AbsorbPointer(absorbing: _busy, child: sidebar),
-                )
-              : null,
-          drawerEnableOpenDragGesture: !_busy,
-          body: SafeArea(
-            child: AbsorbPointer(
-              absorbing: _busy,
-              child: Row(
-                children: [
-                  if (!compact)
-                    AnimatedContainer(
-                      duration: motion(context, 255),
-                      curve: Curves.easeOutCubic,
-                      width: _collapsed ? 0 : _sidebarWidth,
-                      clipBehavior: Clip.hardEdge,
-                      decoration: BoxDecoration(
-                        border: Border(
-                          right: BorderSide(color: theme.dividerColor),
-                        ),
-                      ),
-                      child: OverflowBox(
-                        alignment: Alignment.centerRight,
-                        minWidth: _sidebarWidth,
-                        maxWidth: _sidebarWidth,
+    void collapse() {
+      _desk.hidden = !_desk.hidden;
+      _changed();
+    }
+
+    final media = MediaQuery.of(context);
+    final rail = AnimatedContainer(
+      key: const ValueKey('navigation'),
+      duration: _desk.reduceMotion ? Duration.zero : motion(context, 220),
+      curve: Curves.easeOutCubic,
+      width: _desk.hidden ? 0 : _sidebarWidth,
+      clipBehavior: Clip.hardEdge,
+      decoration: BoxDecoration(
+        border: Border.symmetric(
+          vertical: BorderSide(color: theme.dividerColor),
+        ),
+      ),
+      child: OverflowBox(
+        alignment: Alignment.centerRight,
+        minWidth: _sidebarWidth,
+        maxWidth: _sidebarWidth,
+        child: sidebar,
+      ),
+    );
+    return WorkspaceScope(
+      load: _widgetTasks,
+      scripts: _desk.scripts,
+      revision: _revision,
+      wide: _desk.wide,
+      enabled: Set.of(_desk.extensions),
+      child: MediaQuery(
+        data: media.copyWith(
+          disableAnimations: media.disableAnimations || _desk.reduceMotion,
+          textScaler: _desk.scale == 1
+              ? media.textScaler
+              : TextScaler.linear(
+                  media.textScaler.scale(16) / 16 * _desk.scale,
+                ),
+        ),
+        child: CallbackShortcuts(
+          bindings: {
+            for (final key in [
+              LogicalKeyboardKey.control,
+              LogicalKeyboardKey.meta,
+            ]) ...{
+              LogicalKeySet(key, LogicalKeyboardKey.comma): () =>
+                  _select(Desk.settings),
+              LogicalKeySet(key, LogicalKeyboardKey.keyT): _showSearch,
+              if (_desk.current case final current?)
+                LogicalKeySet(key, LogicalKeyboardKey.keyW): () =>
+                    _close(current),
+              LogicalKeySet(key, LogicalKeyboardKey.keyK): _showSearch,
+              LogicalKeySet(key, LogicalKeyboardKey.keyJ): _openTasks,
+              LogicalKeySet(key, LogicalKeyboardKey.keyN): () => create(0),
+              if (!compact)
+                LogicalKeySet(key, LogicalKeyboardKey.backslash): collapse,
+            },
+          },
+          child: Focus(
+            autofocus: true,
+            child: Scaffold(
+              key: _scaffold,
+              drawer: compact
+                  ? Drawer(
+                      width: _sidebarWidth,
+                      child: AbsorbPointer(
+                        absorbing:
+                            _busy ||
+                            (widget.store != null &&
+                                !_restored &&
+                                !_treeFailed),
                         child: sidebar,
                       ),
-                    ),
-                  Expanded(
-                    child: Column(
-                      children: [
-                        Container(
-                          height: 50,
-                          decoration: BoxDecoration(
-                            border: Border(
-                              bottom: BorderSide(color: theme.dividerColor),
-                            ),
-                          ),
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          child: Row(
-                            children: [
-                              if (compact)
-                                Tool(
+                    )
+                  : null,
+              drawerEnableOpenDragGesture: !_busy,
+              body: SafeArea(
+                child: AbsorbPointer(
+                  absorbing:
+                      _busy ||
+                      (widget.store != null && !_restored && !_treeFailed),
+                  child: Row(
+                    children: [
+                      if (!compact && !_desk.railRight) rail,
+                      Expanded(
+                        key: const ValueKey('panels'),
+                        child: DeskPanels(
+                          desk: _desk,
+                          changed: _changed,
+                          select: _select,
+                          close: _close,
+                          create: () => create(0),
+                          leading: compact
+                              ? Tool(
                                   Icons.menu,
                                   'Список заметок',
                                   () => _scaffold.currentState?.openDrawer(),
                                   size: 40,
                                 )
-                              else
-                                Tool(
+                              : Tool(
                                   Icons.view_sidebar_outlined,
-                                  _collapsed
+                                  _desk.hidden
                                       ? 'Показать панель'
                                       : 'Скрыть панель',
                                   collapse,
                                 ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: _showGraph || _tasks
-                                    ? Row(
-                                        children: [
-                                          const SizedBox(width: 6),
-                                          Expanded(
-                                            child: Text(
-                                              _tasks
-                                                  ? 'Планировщик'
-                                                  : 'Граф связей',
-                                              style: theme.textTheme.labelLarge,
-                                              overflow: TextOverflow.ellipsis,
-                                            ),
-                                          ),
-                                          Tool(
-                                            Icons.arrow_back_rounded,
-                                            'Вернуться',
-                                            _tasks
-                                                ? () => setState(
-                                                    () => _tasks = false,
-                                                  )
-                                                : _toggleGraph,
-                                          ),
-                                        ],
-                                      )
-                                    : _openNotes.isEmpty
-                                    ? Text(
-                                        'Обзор',
-                                        style: theme.textTheme.labelMedium,
-                                      )
-                                    : NoteTabBar(
-                                        openNotes: _openNotes,
-                                        activeId: _activeNoteId,
-                                        onSelect: _openNote,
-                                        onClose: _closeNote,
-                                      ),
-                              ),
-                              Tool(
-                                Icons.add_rounded,
-                                'Новый документ',
-                                () => create(0),
-                                size: compact ? 40 : 32,
-                              ),
-                            ],
-                          ),
+                          start: StartPage(create: create, search: _showSearch),
+                          body: _body,
                         ),
-                        Expanded(
-                          child: _tasks
-                              ? TaskView(
-                                  planner: Planner(widget.repository),
-                                  refreshReminders: () => unawaited(_notify()),
-                                  input: _quickInput,
-                                  save: _saveTask,
-                                  open: _openSource,
-                                )
-                              : _showGraph
-                              ? _buildGraphArea()
-                              : _openNotes.isEmpty
-                              ? StartPage(create: create, search: _showSearch)
-                              : _ContentArea(
-                                  repository: widget.repository,
-                                  onChanged: _autosave.edit,
-                                  openNotes: _openNotes,
-                                  activeNoteId: _activeNoteId,
-                                  rename: _rename,
-                                ),
-                        ),
-                      ],
-                    ),
+                      ),
+                      if (!compact && _desk.railRight) rail,
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
           ),
         ),
       ),
+    );
+  }
+
+  Widget _body(String id) {
+    final child = switch (id) {
+      Desk.tasks => TaskView(
+        planner: Planner(widget.repository, written: _reload),
+        revision: _revision,
+        refreshReminders: () => unawaited(_notify()),
+        input: _quickInput,
+        save: _saveTask,
+        open: _openSource,
+      ),
+      Desk.graph => _buildGraphArea(),
+      Desk.settings => Preferences(
+        desk: _desk,
+        changed: _changed,
+        vault: _showVaultPicker,
+        themes: widget.onChangeTheme == null ? null : _showThemePicker,
+        sync: widget.syncCoordinator == null ? null : _openSync,
+        path: widget.vaultPath,
+        widgets: () => _select(Desk.widgets),
+      ),
+      Desk.widgets => WidgetsPage(desk: _desk, changed: _changed),
+      _ => NoteEditor(
+        repository: widget.repository,
+        path: id,
+        rename: () => _rename(NoteTreeNode(id: id, title: id.split('/').last)),
+        onChanged: (text) => _autosave.edit(id, text),
+      ),
+    };
+    return KeyedSubtree(
+      key: _keys.putIfAbsent(id, () => GlobalKey()),
+      child: child,
     );
   }
 
@@ -636,46 +692,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       errorMessage: 'Не удалось построить граф',
       builder: (graph) =>
           GraphView(graph: graph, onNodeTap: _handleGraphNodeTap),
-    );
-  }
-}
-
-class _ContentArea extends StatelessWidget {
-  const _ContentArea({
-    required this.repository,
-    required this.onChanged,
-    required this.openNotes,
-    required this.rename,
-    required this.activeNoteId,
-  });
-
-  final NoteRepository repository;
-  final void Function(String, String) onChanged;
-  final List<NoteTreeNode> openNotes;
-  final ValueChanged<NoteTreeNode> rename;
-  final String? activeNoteId;
-
-  @override
-  Widget build(BuildContext context) {
-    final int activeIndex = openNotes.indexWhere(
-      (note) => note.id == activeNoteId,
-    );
-
-    // All open notes' editors stay mounted (via IndexedStack) so switching
-    // tabs doesn't lose in-flight, not-yet-autosaved edits or reload from
-    // disk unnecessarily.
-    return IndexedStack(
-      index: activeIndex < 0 ? 0 : activeIndex,
-      children: [
-        for (final NoteTreeNode note in openNotes)
-          NoteEditor(
-            key: ValueKey(note.id),
-            repository: repository,
-            path: note.id,
-            rename: () => rename(note),
-            onChanged: (text) => onChanged(note.id, text),
-          ),
-      ],
     );
   }
 }

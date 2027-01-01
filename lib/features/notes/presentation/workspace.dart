@@ -26,6 +26,7 @@ class WorkspaceRail extends StatelessWidget {
   const WorkspaceRail({
     super.key,
     required this.tree,
+    required this.settings,
     required this.graphActive,
     required this.tasksActive,
     required this.tasks,
@@ -39,6 +40,7 @@ class WorkspaceRail extends StatelessWidget {
     required this.create,
   });
   final Widget tree;
+  final VoidCallback settings;
   final bool graphActive, tasksActive;
   final VoidCallback tasks;
   final VoidCallback graph, search, newNote, newFolder, vault;
@@ -233,6 +235,7 @@ class WorkspaceRail extends StatelessWidget {
                   ),
                   Tool(Icons.sync, 'Синхронизация', sync),
                   Tool(Icons.palette_outlined, 'Тема оформления', themes),
+                  Tool(Icons.settings_outlined, 'Настройки', settings),
                 ],
               ),
             ),

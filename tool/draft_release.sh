@@ -10,9 +10,7 @@ test -z "$(git status --porcelain)" || { echo "Commit changes first"; exit 1; }
 test "$target" = "$(git ls-remote origin refs/heads/main | cut -f1)"
 test "$version" = "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")+$("/usr/libexec/PlistBuddy" -c 'Print CFBundleVersion' "$app/Contents/Info.plist")"
 codesign --verify --deep --strict --all-architectures "$app"
-for file in "$app/Contents/MacOS/Memento" "$app/Contents/Frameworks/App.framework/App"; do
-  lipo "$file" -verify_arch arm64 x86_64
-done
+tool/check_universal.sh "$app/Contents/MacOS/Memento" "$app/Contents/Frameworks/App.framework/App"
 mkdir -p build/releases
 awk -v v="$tag" '/^## / {enabled=($2==v);next} enabled {print}' CHANGELOG.md > "build/releases/$tag.md"
 test -s "build/releases/$tag.md"

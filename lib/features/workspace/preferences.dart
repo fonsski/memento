@@ -161,7 +161,7 @@ class Preferences extends StatelessWidget {
             section('О приложении'),
             const ListTile(
               title: Text('Memento'),
-              subtitle: Text('Версия 1.2.0 · сборка 3'),
+              subtitle: Text('Версия 1.3.0 · сборка 4'),
             ),
           ],
         ),

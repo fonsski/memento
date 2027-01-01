@@ -32,7 +32,7 @@ class NoteTreeItem extends StatelessWidget {
       position: position,
       node: node,
     );
-    if (action != null) {
+    if (context.mounted && action != null) {
       onAction(action);
     }
   }
@@ -50,28 +50,39 @@ class NoteTreeItem extends StatelessWidget {
 
     return Material(
       type: MaterialType.transparency,
+      borderRadius: BorderRadius.circular(7),
+      clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
+        onLongPress: () {
+          final RenderObject? box = context.findRenderObject();
+          if (box is! RenderBox) return;
+          _showContextMenu(
+            context,
+            box.localToGlobal(box.size.center(Offset.zero)),
+          );
+        },
         onSecondaryTapUp: (TapUpDetails details) =>
             _showContextMenu(context, details.globalPosition),
-        child: Container(
+        child: AnimatedContainer(
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 140),
           height: rowHeight,
           padding: EdgeInsets.only(
-            left: _basePadding + depth * indentPerLevel,
+            left:
+                (node.isFolder ? 4 : _basePadding) +
+                (depth * indentPerLevel).clamp(0, 118),
             right: _basePadding,
           ),
           decoration: BoxDecoration(
             color: selected ? colors.selectedBackground : null,
-            border: selected
-                ? Border(
-                    left: BorderSide(color: colors.selectedBorder, width: 2),
-                  )
-                : null,
+            borderRadius: BorderRadius.circular(7),
           ),
           child: Row(
             children: [
               SizedBox(
-                width: 16,
+                width: node.isFolder ? 16 : 2,
                 child: node.isFolder
                     ? AnimatedRotation(
                         turns: expanded ? 0.25 : 0,
@@ -91,14 +102,17 @@ class NoteTreeItem extends StatelessWidget {
                     ? Icons.folder_outlined
                     : Icons.description_outlined,
                 size: 16,
-                color: iconColor,
+                color: selected ? theme.colorScheme.primary : iconColor,
               ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   node.title,
                   overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodyMedium,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                    color: selected ? theme.colorScheme.primary : null,
+                  ),
                 ),
               ),
             ],

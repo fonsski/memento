@@ -13,10 +13,12 @@ class NoteTree extends StatefulWidget {
     super.key,
     required this.nodes,
     this.onNoteSelected,
+    this.activeId,
     this.onNodeAction,
   });
 
   final List<NoteTreeNode> nodes;
+  final String? activeId;
   final ValueChanged<NoteTreeNode>? onNoteSelected;
 
   /// Called with the node a context-menu action was chosen for, and the
@@ -51,7 +53,7 @@ class _NoteTreeState extends State<NoteTree> {
   @override
   Widget build(BuildContext context) {
     return ListView(
-      padding: EdgeInsets.zero,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
       children: _buildRows(widget.nodes, 0),
     );
   }
@@ -69,7 +71,7 @@ class _NoteTreeState extends State<NoteTree> {
           node: node,
           depth: depth,
           expanded: expanded,
-          selected: node.id == _selectedId,
+          selected: node.id == (widget.activeId ?? _selectedId),
           onTap: () => _handleTap(node),
           onAction: (action) => widget.onNodeAction?.call(node, action),
         ),

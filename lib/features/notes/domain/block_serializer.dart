@@ -48,13 +48,13 @@ String _serializeBlock(Block block) {
     case BlockType.quote:
       return '> ${block.text}';
     case BlockType.codeBlock:
-      return '```\n${block.text}\n```';
+      return '```${block.codeInfo}\n${block.text}\n```';
     case BlockType.divider:
       return '---';
     case BlockType.table:
       return _serializeTable(block.tableRows);
     case BlockType.drawing:
-      return '![Рисунок](${block.attachmentPath ?? ''})';
+      return '![${block.imageAlt}](${block.attachmentPath ?? ''})';
   }
 }
 
@@ -67,4 +67,9 @@ String _serializeTable(List<List<String>> rows) {
   return [header, separator, ...dataRows].join('\n');
 }
 
-String _serializeRow(List<String> cells) => '| ${cells.join(' | ')} |';
+String _serializeRow(List<String> cells) {
+  final escaped = cells.map(
+    (value) => value.replaceAll('\\', '\\\\').replaceAll('|', '\\|'),
+  );
+  return '| ${escaped.join(' | ')} |';
+}

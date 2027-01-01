@@ -1,27 +1,14 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/memento_colors.dart';
 import '../domain/block.dart';
+import 'record_table.dart';
 
-/// Renders one [Block] according to its type. The text field for
-/// text-bearing blocks uses an externally-owned [controller]/[focusNode]
-/// (owned by `BlockEditor`, keyed by the block's id) so they survive
-/// this widget being rebuilt with a new [block] value.
-///
-/// Headings/list items/checkboxes/quotes are single-line fields: Enter
-/// reliably fires [onSubmitted] on those (via the field's IME "done"
-/// action) without needing to intercept/undo a newline insertion.
-/// Paragraphs and code blocks are multi-line instead, so Enter inserts a
-/// newline within the block — appropriate for prose that wraps and code
-/// that has real line breaks, and it sidesteps needing to fight
-/// [TextField]'s own default Enter handling to split a block mid-typing.
-/// Splitting/merging blocks in the middle of typing is out of scope for
-/// this version; blocks are added via the "/" menu on a fresh empty
-/// paragraph and removed via [onDelete].
 class BlockView extends StatelessWidget {
   const BlockView({
     super.key,
@@ -40,9 +27,18 @@ class BlockView extends StatelessWidget {
     this.onRemoveColumn,
     this.resolveAttachmentPath,
     this.attachmentVersion = 0,
+    this.onRowsChanged,
+    this.board = false,
+    this.onBoard,
+    this.hint,
+    this.hideDelete = false,
   });
 
   final Block block;
+  final ValueChanged<List<List<String>>>? onRowsChanged;
+  final ValueChanged<bool>? onBoard;
+  final bool board, hideDelete;
+  final String? hint;
 
   /// Required for every [textBlockTypes] block; unused otherwise.
   final TextEditingController? controller;
@@ -98,11 +94,19 @@ class BlockView extends StatelessWidget {
   Widget build(BuildContext context) {
     switch (block.type) {
       case BlockType.divider:
-        return _DividerRow(onDelete: onDelete);
+        return hideDelete
+            ? const Padding(
+                padding: EdgeInsets.symmetric(vertical: 14),
+                child: Divider(),
+              )
+            : _DividerRow(onDelete: onDelete);
       case BlockType.table:
-        return _TableBlock(
-          block: block,
-          onCellChanged: onCellChanged,
+        return RecordTable(
+          rows: block.tableRows,
+          board: board,
+          onBoard: onBoard,
+          onRowsChanged: onRowsChanged,
+          onChange: onCellChanged,
           onDelete: onDelete,
           onAddRow: onAddRow,
           onRemoveRow: onRemoveRow,
@@ -132,9 +136,19 @@ class BlockView extends StatelessWidget {
     Widget field = TextField(
       controller: controller,
       focusNode: focusNode,
-      maxLines: singleLine ? 1 : null,
+      maxLines: singleLine && !hideDelete ? 1 : null,
+      textInputAction: singleLine
+          ? TextInputAction.done
+          : TextInputAction.newline,
+      keyboardType: singleLine ? TextInputType.text : TextInputType.multiline,
+      inputFormatters: singleLine
+          ? [FilteringTextInputFormatter.singleLineFormatter]
+          : null,
       onSubmitted: singleLine ? (_) => onSubmitted() : null,
-      decoration: const InputDecoration(
+      decoration: InputDecoration(
+        hintText: hint,
+        contentPadding: const EdgeInsets.symmetric(vertical: 4),
+        filled: false,
         border: InputBorder.none,
         enabledBorder: InputBorder.none,
         focusedBorder: InputBorder.none,
@@ -158,14 +172,17 @@ class BlockView extends StatelessWidget {
     }
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
+      padding: EdgeInsets.only(
+        top: block.type.name.startsWith('heading') ? 12 : 2,
+        bottom: 2,
+      ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (prefix != null)
             Padding(padding: const EdgeInsets.only(right: 8), child: prefix),
           Expanded(child: field),
-          _DeleteButton(onDelete: onDelete),
+          if (!hideDelete) _DeleteButton(onDelete: onDelete),
         ],
       ),
     );
@@ -205,6 +222,8 @@ class BlockView extends StatelessWidget {
         );
       case BlockType.checkboxItem:
         return Checkbox(
+          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          visualDensity: VisualDensity.compact,
           value: block.checked,
           onChanged: (value) => onToggleChecked?.call(value ?? false),
         );
@@ -253,130 +272,6 @@ class _DividerRow extends StatelessWidget {
         const Expanded(child: Divider()),
         _DeleteButton(onDelete: onDelete),
       ],
-    );
-  }
-}
-
-class _TableBlock extends StatelessWidget {
-  const _TableBlock({
-    required this.block,
-    required this.onCellChanged,
-    required this.onDelete,
-    required this.onAddRow,
-    required this.onRemoveRow,
-    required this.onAddColumn,
-    required this.onRemoveColumn,
-  });
-
-  final Block block;
-  final void Function(int row, int column, String value)? onCellChanged;
-  final VoidCallback onDelete;
-  final VoidCallback? onAddRow;
-  final VoidCallback? onRemoveRow;
-  final VoidCallback? onAddColumn;
-  final VoidCallback? onRemoveColumn;
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              _TableToolButton(
-                icon: Icons.playlist_add,
-                tooltip: 'Добавить строку',
-                onPressed: onAddRow,
-              ),
-              _TableToolButton(
-                icon: Icons.playlist_remove,
-                tooltip: 'Удалить строку',
-                onPressed: onRemoveRow,
-              ),
-              const SizedBox(width: 8),
-              _TableToolButton(
-                icon: Icons.view_column_outlined,
-                tooltip: 'Добавить столбец',
-                onPressed: onAddColumn,
-              ),
-              _TableToolButton(
-                icon: Icons.view_column,
-                tooltip: 'Удалить столбец',
-                onPressed: onRemoveColumn,
-              ),
-            ],
-          ),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Table(
-                  border: TableBorder.all(color: theme.dividerColor),
-                  children: [
-                    for (int row = 0; row < block.tableRows.length; row++)
-                      TableRow(
-                        children: [
-                          for (
-                            int col = 0;
-                            col < block.tableRows[row].length;
-                            col++
-                          )
-                            Padding(
-                              padding: const EdgeInsets.all(4),
-                              child: TextField(
-                                controller: TextEditingController(
-                                  text: block.tableRows[row][col],
-                                ),
-                                onChanged: (value) =>
-                                    onCellChanged?.call(row, col, value),
-                                style: AppEditorTextStyles.body(
-                                  theme.colorScheme.onSurface,
-                                ),
-                                decoration: const InputDecoration(
-                                  border: InputBorder.none,
-                                  isCollapsed: true,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                  ],
-                ),
-              ),
-              _DeleteButton(onDelete: onDelete),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _TableToolButton extends StatelessWidget {
-  const _TableToolButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onPressed,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback? onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return IconButton(
-      icon: Icon(icon, size: 18),
-      tooltip: tooltip,
-      onPressed: onPressed,
-      style: const ButtonStyle(
-        padding: WidgetStatePropertyAll(EdgeInsets.all(4)),
-        minimumSize: WidgetStatePropertyAll(Size(28, 28)),
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      ),
     );
   }
 }

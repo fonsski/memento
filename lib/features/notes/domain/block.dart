@@ -44,6 +44,8 @@ class Block {
     this.checked = false,
     this.tableRows = const [],
     this.attachmentPath,
+    this.imageAlt = 'Рисунок',
+    this.codeInfo = '',
   });
 
   final String id;
@@ -62,6 +64,8 @@ class Block {
   /// Vault-relative path to the image; only meaningful for
   /// [BlockType.drawing].
   final String? attachmentPath;
+  final String imageAlt;
+  final String codeInfo;
 
   Block copyWith({
     BlockType? type,
@@ -77,6 +81,8 @@ class Block {
       checked: checked ?? this.checked,
       tableRows: tableRows ?? this.tableRows,
       attachmentPath: attachmentPath ?? this.attachmentPath,
+      imageAlt: imageAlt,
+      codeInfo: codeInfo,
     );
   }
 
@@ -88,6 +94,8 @@ class Block {
       other.text == text &&
       other.checked == checked &&
       _tableRowsEqual(other.tableRows, tableRows) &&
+      other.imageAlt == imageAlt &&
+      other.codeInfo == codeInfo &&
       other.attachmentPath == attachmentPath;
 
   @override
@@ -98,6 +106,8 @@ class Block {
     checked,
     Object.hashAll(tableRows.map((row) => Object.hashAll(row))),
     attachmentPath,
+    imageAlt,
+    codeInfo,
   );
 
   static bool _tableRowsEqual(List<List<String>> a, List<List<String>> b) {

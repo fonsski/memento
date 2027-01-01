@@ -164,6 +164,26 @@ void main() {
 
   Widget wrap(Widget child) => MaterialApp(home: Scaffold(body: child));
 
+  testWidgets(
+    'an unreadable drawing cannot be overwritten with a blank image',
+    (tester) async {
+      await tester.runAsync(() async {
+        await tester.pumpWidget(
+          wrap(DrawingCanvas(initialImageBytes: Uint8List.fromList([1, 2]))),
+        );
+        await pumpUntil(
+          tester,
+          () => find.text('Не удалось открыть рисунок').evaluate().isNotEmpty,
+        );
+      });
+      expect(
+        tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+        isNull,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('cancel returns null and saves nothing', (
     WidgetTester tester,
   ) async {

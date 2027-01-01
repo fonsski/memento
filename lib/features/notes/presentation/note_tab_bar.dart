@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/theme/memento_colors.dart';
 import '../domain/note_tree_node.dart';
 
-/// Underline-style tab bar for the notes currently open in the editor.
+/// Open notes share the same tab order as the editor stack.
 /// Purely presentational — which notes are open and which is active is
 /// owned by the caller.
 class NoteTabBar extends StatelessWidget {
@@ -71,19 +71,25 @@ class _NoteTab extends StatelessWidget {
       type: MaterialType.transparency,
       child: InkWell(
         onTap: onTap,
-        child: Container(
+        child: AnimatedContainer(
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 180),
+          margin: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
           padding: const EdgeInsets.symmetric(horizontal: 12),
           decoration: BoxDecoration(
-            border: Border(
-              bottom: BorderSide(
-                color: active ? colors.selectedBorder : Colors.transparent,
-                width: 2,
-              ),
-            ),
+            borderRadius: BorderRadius.circular(7),
+            color: active ? colors.navPanel : Colors.transparent,
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
+              Icon(
+                Icons.article_outlined,
+                size: 15,
+                color: active ? theme.colorScheme.primary : mutedColor,
+              ),
+              const SizedBox(width: 6),
               ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: _maxLabelWidth),
                 child: Text(

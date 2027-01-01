@@ -86,6 +86,13 @@ const List<SlashCommand> slashCommands = [
     insertText: '| Колонка 1 | Колонка 2 |\n| --- | --- |\n|  |  |\n',
   ),
   SlashCommand(
+    id: 'board',
+    label: 'Канбан',
+    keywords: ['kanban', 'board', 'доска', 'проект'],
+    insertText:
+        '| Задача | Статус | Срок |\n| --- | --- | --- |\n|  | Запланировано |  |',
+  ),
+  SlashCommand(
     id: 'drawing',
     label: 'Холст для рисования',
     keywords: ['canvas', 'drawing', 'рисунок'],

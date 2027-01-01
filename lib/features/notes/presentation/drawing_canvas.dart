@@ -100,21 +100,44 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
   double _width = 4;
   bool _eraser = false;
   ui.Image? _backgroundImage;
+  bool _backgroundReady = true;
+  bool _saving = false;
+  String? _error;
 
   @override
   void initState() {
     super.initState();
     final Uint8List? bytes = widget.initialImageBytes;
     if (bytes != null) {
+      _backgroundReady = false;
       unawaited(_loadBackground(bytes));
     }
   }
 
+  @override
+  void dispose() {
+    _backgroundImage?.dispose();
+    super.dispose();
+  }
+
   Future<void> _loadBackground(Uint8List bytes) async {
-    final ui.Codec codec = await ui.instantiateImageCodec(bytes);
-    final ui.FrameInfo frame = await codec.getNextFrame();
-    if (!mounted) return;
-    setState(() => _backgroundImage = frame.image);
+    ui.Codec? codec;
+    try {
+      codec = await ui.instantiateImageCodec(bytes);
+      final ui.FrameInfo frame = await codec.getNextFrame();
+      if (!mounted) {
+        frame.image.dispose();
+        return;
+      }
+      setState(() {
+        _backgroundImage = frame.image;
+        _backgroundReady = true;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Не удалось открыть рисунок');
+    } finally {
+      codec?.dispose();
+    }
   }
 
   void _startStroke(Offset point) {
@@ -141,24 +164,35 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
     if (_strokes.isEmpty && _backgroundImage == null) return;
     setState(() {
       _strokes.clear();
+      _backgroundImage?.dispose();
       _backgroundImage = null;
     });
   }
 
   Future<void> _save() async {
-    // toImage() asserts that the boundary has no pending paint — tapping
-    // Save is itself part of the frame that reconciles the last stroke,
-    // so wait for that frame to fully land first.
-    await WidgetsBinding.instance.endOfFrame;
-    final RenderRepaintBoundary boundary =
-        _boundaryKey.currentContext!.findRenderObject()
-            as RenderRepaintBoundary;
-    final ui.Image image = await boundary.toImage(pixelRatio: 2.0);
-    final ByteData? bytes = await image.toByteData(
-      format: ui.ImageByteFormat.png,
-    );
-    if (!mounted || bytes == null) return;
-    Navigator.of(context).pop(bytes.buffer.asUint8List());
+    if (_saving || !_backgroundReady) return;
+    setState(() => _saving = true);
+    ui.Image? image;
+    try {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+      final RenderObject? boundary = _boundaryKey.currentContext
+          ?.findRenderObject();
+      if (boundary is! RenderRepaintBoundary) return;
+      image = await boundary.toImage(pixelRatio: 2.0);
+      final ByteData? bytes = await image.toByteData(
+        format: ui.ImageByteFormat.png,
+      );
+      if (bytes == null) throw StateError('PNG encoding failed');
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.of(context).pop(bytes.buffer.asUint8List());
+      }
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Не удалось сохранить рисунок');
+    } finally {
+      image?.dispose();
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   @override
@@ -173,6 +207,9 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (_error != null) Text(_error!),
+              if (!_backgroundReady && _error == null)
+                const LinearProgressIndicator(),
               _buildToolbar(Theme.of(context)),
               const SizedBox(height: 8),
               RepaintBoundary(
@@ -210,7 +247,7 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
                   ),
                   const SizedBox(width: 8),
                   FilledButton(
-                    onPressed: _save,
+                    onPressed: !_backgroundReady || _saving ? null : _save,
                     child: const Text('Сохранить'),
                   ),
                 ],
@@ -223,7 +260,8 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
   }
 
   Widget _buildToolbar(ThemeData theme) {
-    return Row(
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         for (final Color color in DrawingCanvas.palette)
           Padding(
@@ -250,7 +288,8 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
             ),
           ),
         const SizedBox(width: 12),
-        Expanded(
+        SizedBox(
+          width: 170,
           child: Slider(
             value: _width,
             min: 2,

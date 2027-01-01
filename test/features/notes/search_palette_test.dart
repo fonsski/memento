@@ -150,4 +150,16 @@ void main() {
     expect(decoration.enabledBorder, InputBorder.none);
     expect(decoration.focusedBorder, InputBorder.none);
   });
+
+  testWidgets('arrow keys scroll selected note into view', (tester) async {
+    final entries = List.generate(
+      24,
+      (i) => NoteTreeNode(id: '$i', title: 'Запись $i'),
+    );
+    await tester.pumpWidget(wrap((context) => SearchPalette(notes: entries)));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+    expect(find.text('Запись 23').hitTestable(), findsOneWidget);
+  });
 }

@@ -679,6 +679,7 @@ void main() {
         tester,
         () => find.byType(CircularProgressIndicator).evaluate().isEmpty,
       );
+      await tester.pump(GraphView.settleDuration);
       await tester.tap(
         find
             .descendant(

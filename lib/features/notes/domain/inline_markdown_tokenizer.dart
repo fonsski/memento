@@ -1,6 +1,15 @@
 /// What role a chunk of tokenized inline text plays, so the renderer
 /// can style it (dim a marker, bold/italicize, monospace).
-enum InlineSpanKind { plain, marker, bold, italic, code }
+enum InlineSpanKind {
+  plain,
+  marker,
+  bold,
+  italic,
+  code,
+  strike,
+  highlight,
+  wiki,
+}
 
 /// A contiguous run of [text] that should all be styled as [kind].
 class InlineToken {
@@ -21,7 +30,7 @@ class InlineToken {
 }
 
 final RegExp _inlinePattern = RegExp(
-  r'(\*\*[^*\n]+\*\*|\*[^*\n]+\*|`[^`\n]+`)',
+  r'(~~[^~\n]+~~|==[^=\n]+==|\[\[[^\]\n]+\]\]|\*\*[^*\n]+\*\*|\*[^*\n]+\*|`[^`\n]+`)',
 );
 
 /// Tokenizes a single block's prose for `**bold**`, `*italic*` and
@@ -55,7 +64,20 @@ List<InlineToken> _tokenizeLine(String line) {
     }
 
     final String token = match.group(0)!;
-    if (token.startsWith('**')) {
+    if (token.startsWith('~~') ||
+        token.startsWith('==') ||
+        token.startsWith('[[')) {
+      final kind = token.startsWith('~~')
+          ? InlineSpanKind.strike
+          : token.startsWith('==')
+          ? InlineSpanKind.highlight
+          : InlineSpanKind.wiki;
+      tokens.add(InlineToken(token.substring(0, 2), InlineSpanKind.marker));
+      tokens.add(InlineToken(token.substring(2, token.length - 2), kind));
+      tokens.add(
+        InlineToken(token.substring(token.length - 2), InlineSpanKind.marker),
+      );
+    } else if (token.startsWith('**')) {
       tokens.add(const InlineToken('**', InlineSpanKind.marker));
       tokens.add(
         InlineToken(token.substring(2, token.length - 2), InlineSpanKind.bold),

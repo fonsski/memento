@@ -58,6 +58,15 @@ class InlineMarkdownController extends TextEditingController {
         return base?.copyWith(fontStyle: FontStyle.italic);
       case InlineSpanKind.code:
         return base?.copyWith(fontFamily: 'JetBrains Mono');
+      case InlineSpanKind.strike:
+        return base?.copyWith(decoration: TextDecoration.lineThrough);
+      case InlineSpanKind.highlight:
+        return base?.copyWith(backgroundColor: const Color(0x66F9C44B));
+      case InlineSpanKind.wiki:
+        return base?.copyWith(
+          decoration: TextDecoration.underline,
+          color: const Color(0xFF5187EE),
+        );
       case InlineSpanKind.plain:
         return base;
     }

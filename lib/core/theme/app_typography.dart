@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 const String _uiFontFamily = 'Inter';
-const String _editorFontFamily = 'PT Serif';
+const String _editorFontFamily = 'Inter';
 const String _codeFontFamily = 'JetBrains Mono';
 
 /// Builds the Material [TextTheme] used for app chrome (sidebars, menus,
@@ -100,16 +100,13 @@ TextTheme buildUiTextTheme(Color primary, Color secondary) {
   );
 }
 
-/// Prose styles for the Markdown editor/reading surface. Deliberately a
-/// serif (PT Serif) so a note reads like a page, not a form field — the
-/// one typographic signature that sets Memento apart from a plain editor.
 class AppEditorTextStyles {
   const AppEditorTextStyles._();
 
   static TextStyle body(Color color) => TextStyle(
     fontFamily: _editorFontFamily,
     fontSize: 16,
-    height: 1.7,
+    height: 1.56,
     fontWeight: FontWeight.w400,
     color: color,
   );
@@ -119,6 +116,7 @@ class AppEditorTextStyles {
     fontSize: 28,
     height: 1.3,
     fontWeight: FontWeight.w700,
+    letterSpacing: -0.5,
     color: color,
   );
 
@@ -127,6 +125,7 @@ class AppEditorTextStyles {
     fontSize: 24,
     height: 1.3,
     fontWeight: FontWeight.w700,
+    letterSpacing: -0.5,
     color: color,
   );
 
@@ -135,6 +134,7 @@ class AppEditorTextStyles {
     fontSize: 20,
     height: 1.3,
     fontWeight: FontWeight.w700,
+    letterSpacing: -0.5,
     color: color,
   );
 
@@ -143,6 +143,7 @@ class AppEditorTextStyles {
     fontSize: 17,
     height: 1.3,
     fontWeight: FontWeight.w700,
+    letterSpacing: -0.5,
     color: color,
   );
 }

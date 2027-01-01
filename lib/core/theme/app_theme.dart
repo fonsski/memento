@@ -63,6 +63,14 @@ class AppTheme {
       onError: onAccent,
       surface: surface,
       onSurface: textPrimary,
+      onSurfaceVariant: textSecondary,
+      surfaceContainerHighest: colors.backgroundSecondary,
+      surfaceContainer: colors.navPanel,
+      surfaceTint: Colors.transparent,
+      outlineVariant: divider,
+      outline: textSecondary,
+      primaryContainer: mementoColors.selectedBackground,
+      onPrimaryContainer: accent,
     );
 
     final TextTheme textTheme = buildUiTextTheme(textPrimary, textSecondary);
@@ -76,6 +84,23 @@ class AppTheme {
 
     return ThemeData(
       useMaterial3: true,
+      fontFamily: 'Inter',
+      textSelectionTheme: TextSelectionThemeData(
+        selectionColor: mementoColors.textSelection,
+        cursorColor: accent,
+      ),
+      appBarTheme: AppBarThemeData(
+        backgroundColor: background,
+        foregroundColor: textPrimary,
+        scrolledUnderElevation: 0,
+        elevation: 0,
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          shape: controlShape,
+          textStyle: textTheme.labelLarge,
+        ),
+      ),
       brightness: brightness,
       colorScheme: colorScheme,
       scaffoldBackgroundColor: background,
@@ -153,7 +178,10 @@ class AppTheme {
               ? accent
               : Colors.transparent,
         ),
-        side: BorderSide(color: divider, width: 1.5),
+        side: BorderSide(
+          color: textSecondary.withValues(alpha: 0.6),
+          width: 1.5,
+        ),
         checkColor: WidgetStatePropertyAll(onAccent),
       ),
       switchTheme: SwitchThemeData(
@@ -182,6 +210,8 @@ class AppTheme {
       ),
       popupMenuTheme: PopupMenuThemeData(
         color: surface,
+        elevation: 5,
+        shadowColor: Colors.black26,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppRadius.medium),

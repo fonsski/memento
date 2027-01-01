@@ -26,7 +26,10 @@ const List<BlockType> _headingLevels = [
 /// supported) — a deliberate simplification, since this only needs to
 /// round-trip [serializeBlocks]' own output plus reasonably
 /// conventional hand-written Markdown.
-List<Block> parseBlocks(String markdown) {
+List<Block> parseBlocks(
+  String markdown, {
+  void Function(int line, String blockId)? onCheckbox,
+}) {
   final List<String> lines = markdown.split('\n');
   final List<Block> blocks = [];
   int counter = 0;
@@ -63,6 +66,7 @@ List<Block> parseBlocks(String markdown) {
         Block(
           id: nextId(),
           type: BlockType.codeBlock,
+          codeInfo: trimmed.substring(3),
           text: codeLines.join('\n'),
         ),
       );
@@ -79,6 +83,13 @@ List<Block> parseBlocks(String markdown) {
         rows.add(_parseTableRow(lines[i]));
         i++;
       }
+      final int width = rows.fold(
+        0,
+        (max, row) => row.length > max ? row.length : max,
+      );
+      for (final row in rows) {
+        row.addAll(List.filled(width - row.length, ''));
+      }
       blocks.add(Block(id: nextId(), type: BlockType.table, tableRows: rows));
       continue;
     }
@@ -91,6 +102,7 @@ List<Block> parseBlocks(String markdown) {
           id: nextId(),
           type: BlockType.drawing,
           attachmentPath: image.group(2),
+          imageAlt: image[1]!,
         ),
       );
       i++;
@@ -118,12 +130,16 @@ List<Block> parseBlocks(String markdown) {
       continue;
     }
 
-    final RegExpMatch? checkbox = _checkboxPattern.firstMatch(line);
+    final RegExpMatch? checkbox = _checkboxPattern.firstMatch(
+      line.endsWith('\r') ? line.substring(0, line.length - 1) : line,
+    );
     if (checkbox != null) {
       flushParagraph();
+      final id = nextId();
+      onCheckbox?.call(i, id);
       blocks.add(
         Block(
-          id: nextId(),
+          id: id,
           type: BlockType.checkboxItem,
           checked: checkbox.group(1)!.toLowerCase() == 'x',
           text: checkbox.group(2)!,
@@ -204,5 +220,20 @@ List<String> _parseTableRow(String line) {
   if (trimmed.endsWith('|')) {
     trimmed = trimmed.substring(0, trimmed.length - 1);
   }
-  return trimmed.split('|').map((cell) => cell.trim()).toList();
+  final cells = <String>[];
+  final cell = StringBuffer();
+  for (int i = 0; i < trimmed.length; i++) {
+    final char = trimmed[i];
+    if (char == '\\' &&
+        i + 1 < trimmed.length &&
+        (trimmed[i + 1] == '|' || trimmed[i + 1] == '\\')) {
+      cell.write(trimmed[++i]);
+    } else if (char == '|') {
+      cells.add(cell.toString().trim());
+      cell.clear();
+    } else {
+      cell.write(char);
+    }
+  }
+  return cells..add(cell.toString().trim());
 }

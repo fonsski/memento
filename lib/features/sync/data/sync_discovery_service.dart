@@ -80,6 +80,7 @@ class SyncDiscoveryService {
 
   BonsoirBroadcast? _broadcast;
   BonsoirDiscovery? _discovery;
+  StreamSubscription<BonsoirDiscoveryEvent>? _subscription;
   final Map<String, DiscoveredPeer> _peers = {};
   final StreamController<List<DiscoveredPeer>> _peersController =
       StreamController<List<DiscoveredPeer>>.broadcast();
@@ -112,41 +113,55 @@ class SyncDiscoveryService {
     );
     final BonsoirBroadcast broadcast = BonsoirBroadcast(service: service);
     await broadcast.initialize();
-    await broadcast.start();
     _broadcast = broadcast;
+    await broadcast.start();
   }
 
   Future<void> stopBroadcasting() async {
-    await _broadcast?.stop();
+    final BonsoirBroadcast? broadcast = _broadcast;
     _broadcast = null;
+    await broadcast?.stop();
   }
 
   Future<void> startDiscovery() async {
     final BonsoirDiscovery discovery = BonsoirDiscovery(type: syncServiceType);
     await discovery.initialize();
-    discovery.eventStream?.listen(handleDiscoveryEvent);
-    await discovery.start();
     _discovery = discovery;
+    _subscription = discovery.eventStream?.listen(
+      handleDiscoveryEvent,
+      onError: (Object error) => debugPrint('[sync] discovery: $error'),
+    );
+    await discovery.start();
   }
 
   Future<void> stopDiscovery() async {
-    await _discovery?.stop();
+    final BonsoirDiscovery? discovery = _discovery;
+    final StreamSubscription<BonsoirDiscoveryEvent>? subscription =
+        _subscription;
+    _subscription = null;
     _discovery = null;
     _peers.clear();
+    await Future.wait([
+      if (subscription != null) subscription.cancel(),
+      if (discovery != null) discovery.stop(),
+    ]);
   }
 
-  /// Visible for testing: the mDNS plumbing that produces these events
-  /// needs real platform channels, but the bookkeeping they drive
-  /// (which is where the "panel shows nothing" class of bug lives) is
-  /// pure and worth covering.
   @visibleForTesting
   void handleDiscoveryEvent(BonsoirDiscoveryEvent event) {
+    if (_peersController.isClosed) return;
     switch (event) {
       case BonsoirDiscoveryServiceFoundEvent():
         // Found services carry no addresses yet; ask the OS to resolve.
         final BonsoirDiscovery? discovery = _discovery;
         if (discovery != null) {
-          event.service.resolve(discovery.serviceResolver);
+          unawaited(
+            event.service
+                .resolve(discovery.serviceResolver)
+                .catchError(
+                  (Object error) => debugPrint('[sync] resolve: $error'),
+                ),
+          );
         }
       case BonsoirDiscoveryServiceResolvedEvent():
         final DiscoveredPeer? peer = discoveredPeerFromService(
@@ -166,8 +181,10 @@ class SyncDiscoveryService {
   }
 
   Future<void> dispose() async {
-    await stopBroadcasting();
-    await stopDiscovery();
-    await _peersController.close();
+    await Future.wait([
+      stopBroadcasting(),
+      stopDiscovery(),
+      _peersController.close(),
+    ]);
   }
 }

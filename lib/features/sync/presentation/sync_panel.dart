@@ -58,6 +58,7 @@ class _SyncPanelState extends State<SyncPanel> {
 
   @override
   void dispose() {
+    if (_pairingCode != null) widget.coordinator.cancelPairing();
     unawaited(_peersSubscription?.cancel());
     unawaited(_eventsSubscription?.cancel());
     super.dispose();
@@ -69,6 +70,9 @@ class _SyncPanelState extends State<SyncPanel> {
   /// invisible while this panel happens to be open.
   void _handleSyncEvent(SyncEvent event) {
     if (!mounted) return;
+    if (event is IncomingPairingAccepted || event is IncomingPairingFailed) {
+      _pairingCode = null;
+    }
     switch (event) {
       case IncomingPairingAccepted(:final peerName):
         unawaited(_loadTrustedPeers());
@@ -112,9 +116,16 @@ class _SyncPanelState extends State<SyncPanel> {
   }
 
   Future<void> _loadTrustedPeers() async {
-    final List<TrustedPeer> peers = await widget.coordinator.pairingStore
-        .loadTrustedPeers();
-    if (mounted) setState(() => _trustedPeers = peers);
+    try {
+      final List<TrustedPeer> peers = await widget.coordinator.pairingStore
+          .loadTrustedPeers();
+      if (mounted) setState(() => _trustedPeers = peers);
+    } catch (error) {
+      if (!mounted) return;
+      setState(
+        () => _statusMessage = 'Не удалось загрузить устройства: $error',
+      );
+    }
   }
 
   DiscoveredPeer? _discoveredFor(String deviceId) {
@@ -125,7 +136,12 @@ class _SyncPanelState extends State<SyncPanel> {
   }
 
   void _showMyPairingCode() {
-    setState(() => _pairingCode = widget.coordinator.beginPairingAsResponder());
+    final String code = widget.coordinator.beginPairingAsResponder(
+      onExpired: () {
+        if (mounted) setState(() => _pairingCode = null);
+      },
+    );
+    setState(() => _pairingCode = code);
   }
 
   Future<void> _pairWithDiscovered(DiscoveredPeer peer) async {
@@ -137,9 +153,9 @@ class _SyncPanelState extends State<SyncPanel> {
 
     try {
       await widget.coordinator.pairWithPeer(peer, code);
-      await _loadTrustedPeers();
       if (mounted) {
         setState(() => _statusMessage = 'Сопряжено с «${peer.name}»');
+        await _loadTrustedPeers();
       }
     } catch (error) {
       if (mounted) {

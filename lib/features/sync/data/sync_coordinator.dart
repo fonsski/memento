@@ -32,52 +32,63 @@ class SyncCoordinator {
     required this.pairingStore,
     required this.baselineStore,
     this.connectTimeout = const Duration(seconds: 10),
-  });
+    SyncDiscoveryService? discovery,
+  }) : discovery = discovery ?? SyncDiscoveryService(ownDeviceId: identity.id);
 
   final FileSystemNoteRepository repository;
   final DeviceIdentity identity;
   final PairingStore pairingStore;
   final SyncBaselineStore baselineStore;
 
-  /// How long [pairWithPeer]/[syncWithPeer] wait for the initial TCP
-  /// connection before giving up — without this, a peer that's gone
-  /// offline (or a firewall silently dropping packets) hangs on the OS's
-  /// own default connect timeout, which is often 30s or more, with no
-  /// feedback in the meantime. Overridable (rather than a constant) so
-  /// tests can use a short one against a deliberately unreachable
-  /// address instead of waiting out the real default.
   final Duration connectTimeout;
-
-  late final SyncDiscoveryService discovery = SyncDiscoveryService(
-    ownDeviceId: identity.id,
-  );
+  final SyncDiscoveryService discovery;
+  final Set<Socket> _connections = {};
+  Future<void>? _shutdown;
   ServerSocket? _serverSocket;
   String? _pendingPairingCode;
 
   final StreamController<SyncEvent> _events = StreamController.broadcast();
 
-  /// Outcomes of *incoming* connections (a peer pairing with or syncing
-  /// against this device) — the only way a UI can learn about those,
-  /// since they're handled in the background rather than in response to
-  /// a call the UI itself made. [pairWithPeer] and [syncWithPeer] report
-  /// their own outcome directly to their caller instead.
   Stream<SyncEvent> get events => _events.stream;
 
   int? get listeningPort => _serverSocket?.port;
 
+  Future<void> start() async {
+    try {
+      await startListening();
+      await startNetworkDiscovery();
+    } catch (_) {
+      await dispose();
+      rethrow;
+    }
+  }
+
   Future<int> startListening() async {
-    final ServerSocket serverSocket = await ServerSocket.bind(
+    if (_shutdown != null) throw StateError('Sync stopped');
+    final ServerSocket? active = _serverSocket;
+    if (active != null) return active.port;
+    final ServerSocket socket = await ServerSocket.bind(
       InternetAddress.anyIPv4,
       0,
     );
-    serverSocket.listen(_handleIncomingConnection);
-    _serverSocket = serverSocket;
-    return serverSocket.port;
+    if (_shutdown != null || _serverSocket != null) {
+      await socket.close();
+      throw StateError('Listener no longer needed');
+    }
+    _serverSocket = socket;
+    socket.listen(
+      _handleIncomingConnection,
+      onError: (Object error) {
+        if (_shutdown == null) _events.add(IncomingSyncFailed(error));
+      },
+    );
+    return socket.port;
   }
 
   Future<void> stopListening() async {
-    await _serverSocket?.close();
+    final ServerSocket? socket = _serverSocket;
     _serverSocket = null;
+    await socket?.close();
   }
 
   Future<void> startNetworkDiscovery() async {
@@ -93,16 +104,14 @@ class SyncCoordinator {
     await discovery.startDiscovery();
   }
 
-  Future<void> stopNetworkDiscovery() async {
-    await discovery.stopBroadcasting();
-    await discovery.stopDiscovery();
-  }
+  Future<void> dispose() => _shutdown ??= _close();
 
-  Future<void> dispose() async {
-    _pairingExpiryTimer?.cancel();
-    await stopNetworkDiscovery();
-    await stopListening();
-    await _events.close();
+  Future<void> _close() async {
+    cancelPairing();
+    for (final Socket socket in _connections.toList()) {
+      socket.destroy();
+    }
+    await Future.wait([stopListening(), discovery.dispose(), _events.close()]);
   }
 
   Timer? _pairingExpiryTimer;
@@ -112,12 +121,15 @@ class SyncCoordinator {
   /// to display to the user.
   String beginPairingAsResponder({
     Duration validFor = const Duration(minutes: 2),
+    void Function()? onExpired,
   }) {
     final String code = _generatePairingCode();
     _pendingPairingCode = code;
     _pairingExpiryTimer?.cancel();
     _pairingExpiryTimer = Timer(validFor, () {
-      if (_pendingPairingCode == code) _pendingPairingCode = null;
+      if (_pendingPairingCode != code) return;
+      _pendingPairingCode = null;
+      onExpired?.call();
     });
     return code;
   }
@@ -127,99 +139,95 @@ class SyncCoordinator {
     _pendingPairingCode = null;
   }
 
-  /// Connects to [peer] and pairs with it using [code] (the code shown
-  /// on the peer's screen). Persists the peer as trusted on success.
+  SyncSession get _session => SyncSession(
+    repository: repository,
+    localIdentity: identity,
+    baselineStore: baselineStore,
+  );
+
+  Future<T> _withConnection<T>(
+    Socket socket,
+    Future<T> Function(MessageChannel channel) run,
+  ) async {
+    if (_shutdown != null) {
+      socket.destroy();
+      throw StateError('Sync stopped');
+    }
+    _connections.add(socket);
+    try {
+      return await run(MessageChannel(socket));
+    } finally {
+      _connections.remove(socket);
+      socket.destroy();
+    }
+  }
+
+  Future<Socket> _connect(DiscoveredPeer peer) {
+    if (_shutdown != null) throw StateError('Sync stopped');
+    return Socket.connect(peer.host, peer.port, timeout: connectTimeout);
+  }
+
+  Future<void> _trust(PeerInfo peer) => pairingStore.addTrustedPeer(
+    TrustedPeer(deviceId: peer.deviceId, name: peer.name),
+  );
+
   Future<PeerInfo> pairWithPeer(DiscoveredPeer peer, String code) async {
-    final Socket socket = await Socket.connect(
-      peer.host,
-      peer.port,
-      timeout: connectTimeout,
+    final PeerInfo info = await _withConnection(
+      await _connect(peer),
+      (channel) => _session.pair(channel, code: code),
     );
-    final SyncSession session = SyncSession(
-      repository: repository,
-      localIdentity: identity,
-      baselineStore: baselineStore,
-    );
-    final PeerInfo info = await session.pair(
-      MessageChannel(socket),
-      code: code,
-    );
-    await pairingStore.addTrustedPeer(
-      TrustedPeer(deviceId: info.deviceId, name: info.name),
-    );
+    await _trust(info);
     return info;
   }
 
-  /// Connects to an already-trusted [peer] and runs a full sync.
   Future<SyncResult> syncWithPeer(
     DiscoveredPeer peer, {
     void Function(SyncProgress progress)? onProgress,
   }) async {
-    final Socket socket = await Socket.connect(
-      peer.host,
-      peer.port,
-      timeout: connectTimeout,
-    );
-    final SyncSession session = SyncSession(
-      repository: repository,
-      localIdentity: identity,
-      baselineStore: baselineStore,
-    );
-    return session.sync(
-      MessageChannel(socket),
-      isTrusted: pairingStore.isTrusted,
-      onProgress: onProgress,
+    return _withConnection(
+      await _connect(peer),
+      (channel) => _session.sync(
+        channel,
+        isTrusted: pairingStore.isTrusted,
+        onProgress: onProgress,
+      ),
     );
   }
 
-  void _handleIncomingConnection(Socket socket) {
-    final MessageChannel channel = MessageChannel(socket);
-    final SyncSession session = SyncSession(
-      repository: repository,
-      localIdentity: identity,
-      baselineStore: baselineStore,
-    );
+  Future<void> _handleIncomingConnection(Socket socket) async {
     final String? code = _pendingPairingCode;
-
-    if (code != null) {
-      unawaited(() async {
-        try {
-          final PeerInfo info = await session.respondToPairing(
-            channel,
-            expectedCode: code,
-          );
-          await pairingStore.addTrustedPeer(
-            TrustedPeer(deviceId: info.deviceId, name: info.name),
-          );
-          _events.add(IncomingPairingAccepted(info.name));
-        } catch (error) {
-          // Pairing failed (code mismatch, network hiccup, etc.); the
-          // peer sees the rejection or the closed connection, and
-          // anything showing sync status locally hears about it too.
-          _events.add(IncomingPairingFailed(error));
-        }
-      }());
-    } else {
-      unawaited(() async {
-        try {
-          final SyncResult result = await session.sync(
-            channel,
-            isTrusted: pairingStore.isTrusted,
-          );
-          _events.add(
-            IncomingSyncCompleted(
-              result.peer.name,
-              conflictPaths: result.conflictPaths,
-            ),
-          );
-        } catch (error) {
-          // Incoming sync failed (untrusted peer, network hiccup, etc.);
-          // the peer sees the closed connection, and anything showing
-          // sync status locally hears about it too.
-          _events.add(IncomingSyncFailed(error));
-        }
-      }());
+    if (code != null) cancelPairing();
+    final SyncEvent event;
+    try {
+      if (code != null) {
+        final PeerInfo info = await _withConnection(
+          socket,
+          (channel) => _session.respondToPairing(channel, expectedCode: code),
+        );
+        await _trust(info);
+        event = IncomingPairingAccepted(info.name);
+      } else {
+        final SyncResult result = await _withConnection(
+          socket,
+          (channel) =>
+              _session.sync(channel, isTrusted: pairingStore.isTrusted),
+        );
+        event = IncomingSyncCompleted(
+          result.peer.name,
+          conflictPaths: result.conflictPaths,
+        );
+      }
+    } catch (error) {
+      if (_shutdown == null) {
+        _events.add(
+          code == null
+              ? IncomingSyncFailed(error)
+              : IncomingPairingFailed(error),
+        );
+      }
+      return;
     }
+    if (_shutdown == null) _events.add(event);
   }
 
   static String _generatePairingCode() {

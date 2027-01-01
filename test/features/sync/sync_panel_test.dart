@@ -99,6 +99,8 @@ void main() {
     await tester.pump();
 
     expect(find.textContaining(RegExp(r'^\d{6}$')), findsOneWidget);
+    await tester.pump(const Duration(minutes: 2));
+    expect(find.text('Показать код для сопряжения'), findsOneWidget);
 
     await tester.runAsync(() => coordinator.dispose());
   });
@@ -202,6 +204,7 @@ void main() {
     await tester.pump();
 
     expect(find.textContaining('Сопряжено с'), findsOneWidget);
+    expect(find.textContaining(RegExp(r'^\d{6}$')), findsNothing);
 
     await tester.runAsync(() async {
       await coordinator.dispose();

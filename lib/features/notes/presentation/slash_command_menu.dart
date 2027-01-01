@@ -76,6 +76,12 @@ class _SlashCommandMenuState extends State<SlashCommandMenu> {
     'table': Icons.table_chart_outlined,
     'board': Icons.view_kanban_outlined,
     'drawing': Icons.brush_outlined,
+    'html': Icons.html,
+    'embed': Icons.public,
+    'progress': Icons.donut_large_rounded,
+    'widget': Icons.widgets_outlined,
+    'bookmark': Icons.bookmark_border,
+    'countdown': Icons.event_outlined,
   };
 
   @override

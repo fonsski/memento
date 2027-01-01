@@ -19,8 +19,7 @@ class SlashCommand {
 
   /// Text that replaces the "/query" trigger when this command is
   /// chosen. `null` for commands that need to do something else first
-  /// (currently only the drawing canvas, which opens a dialog and only
-  /// then has text to insert) — the caller handles those separately.
+  /// such as opening a configuration dialog.
   final String? insertText;
 }
 
@@ -79,6 +78,24 @@ const List<SlashCommand> slashCommands = [
     keywords: ['divider', 'hr', '---'],
     insertText: '---\n',
   ),
+  SlashCommand(id: 'html', label: 'HTML', keywords: ['html', 'вставка']),
+  SlashCommand(
+    id: 'embed',
+    label: 'Встроить ссылку',
+    keywords: ['embed', 'iframe', 'сайт'],
+  ),
+  SlashCommand(
+    id: 'bookmark',
+    label: 'Закладка',
+    keywords: ['bookmark', 'url'],
+  ),
+  SlashCommand(id: 'progress', label: 'Прогресс', keywords: ['progress']),
+  SlashCommand(
+    id: 'countdown',
+    label: 'Обратный отсчёт',
+    keywords: ['countdown'],
+  ),
+  SlashCommand(id: 'widget', label: 'Виджет Lua', keywords: ['widget', 'lua']),
   SlashCommand(
     id: 'table',
     label: 'Таблица',

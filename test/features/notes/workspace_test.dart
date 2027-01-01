@@ -1109,4 +1109,176 @@ void main() {
       await capture(tester, 'journal-compact');
     },
   );
+
+  testWidgets(
+    'modular workspace shows notes beside tasks and collapses to mobile tabs',
+    (tester) async {
+      await mount(tester);
+      await press(tester, find.text('Город между рек'));
+      await press(tester, find.text('Планировщик'));
+      await press(tester, find.byTooltip('Вкладки и панели'));
+      await press(tester, find.text('Закрепить · Справа'));
+      expect(find.text('Входящие'), findsWidgets);
+      expect(find.text('Концепция'), findsOneWidget);
+      expect(find.byTooltip('Вкладки и панели'), findsNWidgets(2));
+      await capture(tester, 'workspace-split');
+      tester.view.physicalSize = const Size(375, 740);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Вкладки и панели'), findsOneWidget);
+      await press(tester, find.text('Город между рек').first);
+      expect(find.text('Концепция'), findsOneWidget);
+      tester.view.physicalSize = const Size(1360, 920);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Вкладки и панели'), findsNWidgets(2));
+      await press(tester, find.byTooltip('Вкладки и панели').first);
+      await press(tester, find.text('Собрать вкладки в центре'));
+      expect(find.byTooltip('Вкладки и панели'), findsOneWidget);
+    },
+  );
+  testWidgets('modular drag preserves editing and moves note to bottom', (
+    tester,
+  ) async {
+    await mount(tester);
+    await press(tester, find.text('Идеи для поездок'));
+    await press(tester, find.text('Полевые записи'));
+    await tester.enterText(find.byType(TextField).first, 'Запись в работе');
+    await tester.pump();
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.text('Полевые записи').at(1)),
+    );
+    await gesture.moveBy(const Offset(0, 55));
+    await tester.pumpAndSettle();
+    expect(find.text('Снизу'), findsOneWidget);
+    await gesture.moveTo(tester.getCenter(find.text('Снизу')));
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(find.text('Кижи и Валаам'), findsOneWidget);
+    expect(find.text('Запись в работе'), findsOneWidget);
+    expect(find.byTooltip('Вкладки и панели'), findsNWidgets(2));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(repository.data['Полевые записи'], contains('Запись в работе'));
+  });
+  testWidgets(
+    'modular settings and native Lua example with explicit enable and revoke',
+    (tester) async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const channel = MethodChannel('memento/widgets');
+      var runs = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        runs++;
+        expect(call.arguments['done'], 1);
+        expect(call.arguments['total'], 2);
+        return {
+          'kind': 'progress',
+          'title': 'Мои задачи',
+          'detail': '1 из 2 выполнено',
+          'value': .5,
+        };
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await mount(tester, dark: true);
+      await press(tester, find.byTooltip('Настройки'));
+      await press(tester, find.text('Навигация справа'));
+      expect(tester.getCenter(find.text('Мои записи')).dx, greaterThan(900));
+      await tester.drag(find.byType(Scrollable).last, const Offset(0, 320));
+      await tester.pumpAndSettle();
+      await capture(tester, 'workspace-settings');
+      await press(tester, find.text('Виджеты и расширения'));
+      expect(runs, 0);
+      await press(tester, find.byType(Switch).first);
+      expect(find.text('50%'), findsOneWidget);
+      await capture(tester, 'workspace-lua');
+      await press(tester, find.byType(Switch).first);
+      expect(find.text('50%'), findsNothing);
+      expect(runs, 1);
+    },
+  );
+  testWidgets('modular editor adds native progress, HTML, and a pasted link', (
+    tester,
+  ) async {
+    repository.data['Вставки'] = '';
+    await mount(tester);
+    await press(tester, find.text('Вставки'));
+    await tester.enterText(find.byType(TextField).last, '/progress');
+    await tester.pumpAndSettle();
+    await press(tester, find.text('Прогресс'));
+    await tester.enterText(find.byType(TextField).last, 'Подготовка маршрута');
+    await press(tester, find.text('Вставить'));
+    expect(find.text('50%'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).last, 'https://example.org/');
+    await tester.pumpAndSettle();
+    await press(tester, find.text('Встроить ссылку'));
+    expect(find.text('Загрузить example.org'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).last, '/html');
+    await tester.pumpAndSettle();
+    await press(tester, find.text('HTML'));
+    await tester.enterText(find.byType(TextField).last, '<h1>Тест</h1>');
+    await press(tester, find.text('Вставить'));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(repository.data['Вставки'], contains('<h1>Тест</h1>'));
+    expect(repository.data['Вставки'], contains('https://example.org/'));
+  });
+
+  testWidgets(
+    'modular custom Lua widget can be saved, enabled and placed in a note',
+    (tester) async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const channel = MethodChannel('memento/widgets');
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => {
+          'kind': 'text',
+          'title': 'Сводка',
+          'detail': 'День в пути',
+        },
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await mount(tester);
+      await press(tester, find.byTooltip('Вкладки и панели'));
+      await press(tester, find.text('Виджеты'));
+      await press(tester, find.text('Создать виджет Lua'));
+      await tester.enterText(find.byType(TextField).first, 'travel');
+      await tester.enterText(
+        find.byType(TextField).last,
+        "return memento.widget{kind='text',title='Сводка',detail='День в пути'}",
+      );
+      await press(tester, find.text('Сохранить'));
+      expect(find.text('День в пути'), findsNothing);
+      await press(tester, find.byType(Switch).last);
+      expect(find.text('День в пути'), findsOneWidget);
+      await press(tester, find.text('Полевые записи'));
+      await tester.enterText(find.byType(TextField).first, '/widget');
+      await tester.pumpAndSettle();
+      await press(tester, find.text('Виджет Lua'));
+      await press(tester, find.text('Вставить'));
+      expect(find.text('День в пути'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(repository.data['Полевые записи'], contains('travel'));
+      expect(
+        repository.data['Полевые записи'],
+        isNot(contains('return memento')),
+      );
+      await press(tester, find.text('Виджеты'));
+      await press(tester, find.byType(Switch).last);
+      await press(tester, find.text('Полевые записи').last);
+      expect(find.text('Виджет отключён'), findsOneWidget);
+    },
+  );
+  testWidgets('modular split panes reflect a task completed in the planner', (
+    tester,
+  ) async {
+    repository.data['Список книг'] = '- [ ] Прочитать рассказ';
+    repository.data.remove('Город между рек');
+    await mount(tester);
+    await press(tester, find.text('Список книг'));
+    await press(tester, find.text('Планировщик'));
+    await press(tester, find.byTooltip('Вкладки и панели'));
+    await press(tester, find.text('Закрепить · Справа'));
+    await press(tester, find.byType(Checkbox).last);
+    expect(repository.data['Список книг'], '- [x] Прочитать рассказ');
+    expect(tester.widget<Checkbox>(find.byType(Checkbox).first).value, isTrue);
+  });
 }

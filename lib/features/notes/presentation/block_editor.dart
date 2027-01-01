@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../workspace/preferences.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -15,6 +16,8 @@ import 'inline_task.dart';
 import 'task_locator.dart';
 import 'block_canvas.dart';
 import 'block_view.dart';
+import '../domain/insert.dart';
+import 'insert_view.dart';
 import 'editor_actions.dart';
 import 'inline_markdown_controller.dart';
 import 'slash_command_menu.dart';
@@ -205,7 +208,9 @@ class _BlockEditorState extends State<BlockEditor> {
   /// into — if it's empty, or ends with a divider/table/drawing (none
   /// of which offer that), append a fresh empty paragraph.
   List<Block> _ensureTrailingParagraph(List<Block> blocks) {
-    if (blocks.isEmpty || !textBlockTypes.contains(blocks.last.type)) {
+    if (blocks.isEmpty ||
+        Insert.matches(blocks.last) ||
+        !textBlockTypes.contains(blocks.last.type)) {
       return [...blocks, Block(id: _newBlockId(), type: BlockType.paragraph)];
     }
     return blocks;
@@ -452,7 +457,7 @@ class _BlockEditorState extends State<BlockEditor> {
       final List<SlashCommand> matches =
           filterSlashCommands(newText.substring(1))
               .where(
-                (c) => c.insertText != null || widget.onRequestDrawing != null,
+                (c) => c.id != 'drawing' || widget.onRequestDrawing != null,
               )
               .toList();
       setState(() {
@@ -473,7 +478,36 @@ class _BlockEditorState extends State<BlockEditor> {
     });
   }
 
+  void _applyInsert(String id, Insert insert) {
+    final index = _blocks.indexWhere((b) => b.id == id);
+    if (index < 0) return;
+    _focusNodes[id]?.unfocus();
+    setState(() {
+      _activeSlashBlockId = null;
+      _selected = null;
+      _blocks[index] = Block(
+        id: id,
+        type: BlockType.codeBlock,
+        text: insert.encode(),
+        codeInfo: Insert.marker,
+      );
+      _blocks = _ensureTrailingParagraph(_blocks);
+      _ensureControllerFor(_blocks.last);
+    });
+    _controllers[id]?.text = _blocks[index].text;
+    _emitChange();
+  }
+
   Future<void> _applySlashCommand(String blockId, SlashCommand command) async {
+    final kind = InsertKind.values
+        .where((k) => k.name == command.id)
+        .firstOrNull;
+    if (kind != null) {
+      setState(() => _activeSlashBlockId = null);
+      final insert = await configureInsert(context, kind);
+      if (mounted && insert != null) _applyInsert(blockId, insert);
+      return;
+    }
     final BlockType? newType = _blockTypeForCommandId[command.id];
     final int index = _blocks.indexWhere((b) => b.id == blockId);
     if (newType == null || index == -1) return;
@@ -989,10 +1023,12 @@ class _BlockEditorState extends State<BlockEditor> {
     return LayoutBuilder(
       builder: (context, box) {
         final compact = box.maxWidth < 600;
-        final margin = ((box.maxWidth - 820) / 2).clamp(
-          compact ? 10.0 : 35.0,
-          double.infinity,
-        );
+        final margin = WorkspaceScope.of(context)?.wide == true
+            ? 12.0
+            : ((box.maxWidth - 820) / 2).clamp(
+                compact ? 10.0 : 35.0,
+                double.infinity,
+              );
         return ReorderableListView.builder(
           scrollController: _pageScroll,
           buildDefaultDragHandles: false,
@@ -1072,7 +1108,38 @@ class _BlockEditorState extends State<BlockEditor> {
   }
 
   Widget _body(Block block, int number) {
+    if (Insert.matches(block)) {
+      final insert = Insert.read(block.text);
+      if (insert != null) {
+        return InsertView(
+          insert,
+          key: ValueKey(block.id),
+          change: (updated) => _applyInsert(block.id, updated),
+          remove: () => _deleteBlock(block.id),
+        );
+      }
+    }
     final field = _field(block, number);
+    if (block.type == BlockType.paragraph &&
+        block.text.trimLeft().startsWith('https://') &&
+        embedAddress(block.text) != null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          field,
+          Wrap(
+            children: [
+              for (final kind in [InsertKind.embed, InsertKind.bookmark])
+                TextButton(
+                  onPressed: () =>
+                      _applyInsert(block.id, Insert(kind, block.text.trim())),
+                  child: Text(kind.label),
+                ),
+            ],
+          ),
+        ],
+      );
+    }
     if (block.type != BlockType.checkboxItem &&
         block.type != BlockType.bulletListItem) {
       return field;
